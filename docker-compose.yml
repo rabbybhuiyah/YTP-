@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: rv
+      POSTGRES_PASSWORD: rv
+      POSTGRES_DB: retail_vision
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rv -d retail_vision"]
+      interval: 3s
+      retries: 20
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql+psycopg://rv:rv@db:5432/retail_vision
+      # Encrypts camera stream addresses. Set a long random value before real use.
+      SECRET_KEY: ${SECRET_KEY:-dev-only-secret-change-me}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+  web:
+    build: ./web
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+volumes:
+  pgdata:
