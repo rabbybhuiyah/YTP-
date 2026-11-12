@@ -8,6 +8,7 @@ import numpy as np
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..db import IS_SQLITE
 from ..models import Camera, DwellSample, Heatmap, MetricBucket, Store, Zone
 from ..schemas.api import HeatmapOut, Point, Series, Stat, Summary
 from ..schemas.edge import HEATMAP_COLS, HEATMAP_ROWS
@@ -103,6 +104,8 @@ def timeseries(
     start: datetime, end: datetime, kind: str | None = None, zone_id: str | None = None,
 ) -> Series:
     zones = _zones(store.id, kind, zone_id)
+    if IS_SQLITE:
+        return _timeseries_in_python(db, store, metric, granularity, start, end, zones)
     if metric == "dwell_avg":
         t = func.date_trunc(granularity, DwellSample.ended_at, store.timezone).label("t")
         rows = db.execute(
@@ -129,6 +132,51 @@ def timeseries(
     return Series(
         metric=metric, granularity=granularity,
         points=[Point(t=r[0], value=None if r[1] is None else round(float(r[1]), 2)) for r in rows],
+    )
+
+
+_PY_OVER_TIME = {
+    "in": sum, "out": sum, "occupancy_peak": max,
+    "occupancy_avg": lambda v: sum(v) / len(v), "dwell_avg": lambda v: sum(v) / len(v),
+}
+
+
+def _local_bucket(ts: datetime, granularity: str, tz: ZoneInfo) -> datetime:
+    local = ts.astimezone(tz).replace(second=0, microsecond=0)
+    if granularity in ("hour", "day"):
+        local = local.replace(minute=0)
+    if granularity == "day":
+        local = local.replace(hour=0)
+    return local.astimezone(timezone.utc)
+
+
+def _timeseries_in_python(db: Session, store: Store, metric: str, granularity: str,
+                          start: datetime, end: datetime, zones) -> Series:
+    """SQLite has no timezone-aware date_trunc, so the same grouping is done here:
+    each zone is combined over time, then zones are summed (dwell is one average)."""
+    if metric == "dwell_avg":
+        rows = db.execute(
+            select(DwellSample.ended_at, DwellSample.seconds).where(
+                DwellSample.zone_id.in_(zones), DwellSample.ended_at >= start, DwellSample.ended_at < end)
+        ).all()
+        rows = [(ts, "all", v) for ts, v in rows]
+    else:
+        rows = db.execute(
+            select(MetricBucket.bucket_start, MetricBucket.zone_id, MetricBucket.value).where(
+                MetricBucket.zone_id.in_(zones), MetricBucket.metric == metric,
+                MetricBucket.bucket_start >= start, MetricBucket.bucket_start < end)
+        ).all()
+    tz = ZoneInfo(store.timezone)
+    groups: dict[datetime, dict[str, list[float]]] = {}
+    for ts, zone, value in rows:
+        groups.setdefault(_local_bucket(ts, granularity, tz), {}).setdefault(zone, []).append(value)
+    combine = _PY_OVER_TIME[metric]
+    return Series(
+        metric=metric, granularity=granularity,
+        points=[
+            Point(t=t, value=round(sum(combine(v) for v in per_zone.values()), 2))
+            for t, per_zone in sorted(groups.items())
+        ],
     )
 
 

@@ -12,13 +12,14 @@ web/    Next.js dashboard: overview, zone editor with heatmap, store settings
 
 ## Run on Windows with your own camera
 
-Everything runs on your PC: the dashboard, API and database in Docker Desktop, and
-the camera agent in Python. It works with a network camera that offers RTSP (IMOU,
-Dahua, Hikvision and most CCTV) or a USB webcam.
+Everything runs directly on your PC, without Docker: the API and dashboard as two
+background processes, the data in one file (`data\retail-vision.db`), and the camera
+agent in Python. It works with a network camera that offers RTSP (IMOU, Dahua,
+Hikvision and most CCTV) or a USB webcam.
 
-Install once: [Docker Desktop](https://www.docker.com/products/docker-desktop/),
-[Python 3.12](https://www.python.org/downloads/) (tick "Add python.exe to PATH") and
-[Git](https://git-scm.com/download/win). Start Docker Desktop, then in PowerShell:
+Install once: [Python 3.12](https://www.python.org/downloads/) (tick "Add python.exe to
+PATH"), [Node.js LTS](https://nodejs.org/) and [Git](https://git-scm.com/download/win).
+Then, in a new PowerShell window:
 
 ```powershell
 git clone https://github.com/rabbybhuiyah-crypto/YTP-.git retail-vision
@@ -32,10 +33,12 @@ cd retail-vision
 powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
 ```
 
-The script asks for the camera's IP address and password, starts everything, opens
-http://localhost:3000 and prints the login. Counts appear about a minute after someone
-walks through the view. Draw your own zones under the camera's page; the agent follows
-changes within a minute. Add `-Reconfigure` to the last command to change the camera.
+The script asks for the camera's IP address and password, installs what it needs (the
+first run takes several minutes), opens http://localhost:3000 and prints the login.
+Counts appear about a minute after someone walks through the view. Draw your own zones
+under the camera's page; the agent follows changes within a minute. Ctrl+C stops
+everything. Add `-Reconfigure` to the last command to change the camera. Logs are in
+`data\logs`.
 
 **IMOU cameras (Ranger 2 and similar).** Find the IP address in the Imou Life app
 (device settings → network information) or in your router's device list. The username
@@ -50,7 +53,10 @@ Stream). The PC must stay on for counting to continue.
 The dashboard is reachable only from this PC and uses a fixed local password; do not
 expose ports 3000 or 8000 to the internet with this setup.
 
-## Run it with demo data
+With Docker instead: `docker compose up --build` runs the API, dashboard and
+PostgreSQL; then run the agent from `edge/` as shown below.
+
+## Run it with demo data (Docker)
 
 ```bash
 docker compose up --build

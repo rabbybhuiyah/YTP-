@@ -1,13 +1,40 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, LargeBinary, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
+
+
+class UTCDateTime(TypeDecorator):
+    """A timestamp that is always timezone-aware UTC in Python.
+
+    PostgreSQL stores it as timestamptz. SQLite has no timezones, so values are
+    converted to UTC on the way in and labelled UTC on the way out.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and dialect.name == "sqlite":
+            if value.tzinfo is None:
+                raise ValueError("naive datetime given for a UTC column")
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
+Json = JSON().with_variant(JSONB(), "postgresql")
 
 
 def new_id() -> str:
@@ -23,7 +50,7 @@ def fk(target: str, **kw) -> Mapped[str]:
 
 
 def created() -> Mapped[datetime]:
-    return mapped_column(DateTime(timezone=True), server_default=func.now())
+    return mapped_column(UTCDateTime, server_default=func.now())
 
 
 class Organization(Base):
@@ -54,7 +81,7 @@ class UserSession(Base):
     __tablename__ = "sessions"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = fk("users.id")
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class Store(Base):
@@ -72,7 +99,7 @@ class Device(Base):
     store_id: Mapped[str] = fk("stores.id")
     name: Mapped[str] = mapped_column(String(200))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = created()
 
 
@@ -83,7 +110,7 @@ class Camera(Base):
     name: Mapped[str] = mapped_column(String(200))
     rtsp_url_encrypted: Mapped[str | None] = mapped_column(String(2000))
     reference_frame: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
-    reference_frame_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reference_frame_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = created()
 
 
@@ -93,8 +120,8 @@ class Zone(Base):
     camera_id: Mapped[str] = fk("cameras.id")
     kind: Mapped[str] = mapped_column(String(10))  # line | area | queue
     name: Mapped[str] = mapped_column(String(200))
-    points: Mapped[list] = mapped_column(JSONB)
-    settings: Mapped[dict] = mapped_column(JSONB, default=dict)
+    points: Mapped[list] = mapped_column(Json)
+    settings: Mapped[dict] = mapped_column(Json, default=dict)
     created_at: Mapped[datetime] = created()
 
 
@@ -108,7 +135,7 @@ class MetricBucket(Base):
     camera_id: Mapped[str] = mapped_column(String(36), ForeignKey("cameras.id", ondelete="CASCADE"))
     zone_id: Mapped[str] = mapped_column(String(36), ForeignKey("zones.id", ondelete="CASCADE"))
     metric: Mapped[str] = mapped_column(String(30))
-    bucket_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    bucket_start: Mapped[datetime] = mapped_column(UTCDateTime)
     value: Mapped[float] = mapped_column(Float)
 
 
@@ -117,7 +144,7 @@ class DwellSample(Base):
     __table_args__ = (Index("ix_dwell_zone_time", "zone_id", "ended_at"),)
     id: Mapped[str] = pk()
     zone_id: Mapped[str] = mapped_column(String(36), ForeignKey("zones.id", ondelete="CASCADE"))
-    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime] = mapped_column(UTCDateTime)
     seconds: Mapped[float] = mapped_column(Float)
 
 
@@ -126,8 +153,8 @@ class Heatmap(Base):
     __table_args__ = (UniqueConstraint("camera_id", "hour_start", name="uq_heatmap"),)
     id: Mapped[str] = pk()
     camera_id: Mapped[str] = fk("cameras.id")
-    hour_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    grid: Mapped[list] = mapped_column(JSONB)
+    hour_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    grid: Mapped[list] = mapped_column(Json)
 
 
 class IngestedBatch(Base):

@@ -1,20 +1,29 @@
 <#
-Runs Retail Vision on this Windows computer:
-  - database, API and dashboard in Docker Desktop (http://localhost:3000)
-  - the camera agent in Python, reading a network camera (RTSP) or a USB webcam
+Runs Retail Vision on this Windows computer, without Docker:
+  - the API and dashboard run directly on this PC (http://localhost:3000)
+  - data is kept in one file: data\retail-vision.db
+  - the camera agent reads a network camera (RTSP) or a USB webcam
+
+Needs Python 3.10+ and Node.js 20.9+.
 
     powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
     powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1 -Reconfigure   (change the camera)
 
-Ctrl+C stops the agent. The dashboard keeps running; "docker compose down" stops it.
+Ctrl+C stops everything.
 #>
 param([switch]$Reconfigure)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
+$Api = Join-Path $Root "api"
 $Edge = Join-Path $Root "edge"
-$Marker = Join-Path $Edge ".camera-configured"
+$Web = Join-Path $Root "web"
+$Data = Join-Path $Root "data"
+$Logs = Join-Path $Data "logs"
+$Venv = Join-Path $Root ".venv"
+$VenvPython = Join-Path $Venv "Scripts\python.exe"
+$Marker = Join-Path $Data "camera-configured"
 $ModelUrl = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx"
 
 function Fail($message) { Write-Host ""; Write-Host "STOPPED: $message" -ForegroundColor Red; exit 1 }
@@ -27,24 +36,40 @@ function Quiet([scriptblock]$block) {
     try { & $block 2>$null } finally { $ErrorActionPreference = $previous }
 }
 function Check($what) { if ($LASTEXITCODE -ne 0) { Fail "$what failed (see the messages above)." } }
+function PortInUse($port) {
+    return [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+}
+function WaitFor($url, $name, $log) {
+    foreach ($i in 1..60) {
+        try { Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 3 | Out-Null; return }
+        catch { Start-Sleep -Seconds 1 }
+    }
+    Fail "The $name did not start. The end of its log ($log):`n$((Get-Content $log -Tail 20 -ErrorAction SilentlyContinue) -join "`n")"
+}
 
 # --- prerequisites ----------------------------------------------------------
-Step "Checking Docker and Python"
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Fail "Docker Desktop is not installed. Get it from https://www.docker.com/products/docker-desktop/ and run this again."
-}
-Quiet { docker info } | Out-Null
-if ($LASTEXITCODE -ne 0) { Fail "Docker Desktop is installed but not running. Start it, wait until it says 'Engine running', and run this again." }
-
+Step "Checking Python and Node.js"
 $Py = $null
 foreach ($candidate in @(@("py", "-3"), @("python"))) {
     if (Get-Command $candidate[0] -ErrorAction SilentlyContinue) {
         $rest = @($candidate | Select-Object -Skip 1)
         $version = Quiet { & $candidate[0] @rest -c "import sys; print('%d.%d' % sys.version_info[:2])" }
-        if ($LASTEXITCODE -eq 0 -and [version]$version -ge [version]"3.10") { $Py = $candidate; break }
+        if ($LASTEXITCODE -eq 0 -and $version -and [version]$version -ge [version]"3.10") { $Py = $candidate; break }
     }
 }
-if (-not $Py) { Fail "Python 3.10 or newer is not installed. Get Python 3.12 from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again." }
+if (-not $Py) { Fail "Python 3.10 or newer is not installed. Get Python 3.12 from https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), then open a new PowerShell window and run this again." }
+
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Fail "Node.js is not installed. Get the LTS version from https://nodejs.org/, then open a new PowerShell window and run this again."
+}
+$nodeVersion = (Quiet { node --version }) -replace "^v", ""
+if (-not $nodeVersion -or [version]$nodeVersion -lt [version]"20.9.0") {
+    Fail "Node.js $nodeVersion is too old; version 20.9 or newer is needed. Get the LTS version from https://nodejs.org/"
+}
+foreach ($port in 8000, 3000) {
+    if (PortInUse $port) { Fail "Port $port is already in use. Close the program using it (or a previous run of this script) and try again." }
+}
+New-Item -ItemType Directory -Force $Data, $Logs | Out-Null
 
 # --- camera -----------------------------------------------------------------
 $CameraSource = ""
@@ -72,67 +97,100 @@ if ($Reconfigure -or -not (Test-Path $Marker)) {
     }
 }
 
-# --- dashboard, API, database -----------------------------------------------
-Step "Starting the dashboard and API (the first run builds them and takes several minutes)"
-Push-Location $Root
-docker compose up -d --build
-Check "Starting the Docker services"
-Pop-Location
-
-$ready = $false
-foreach ($i in 1..90) {
-    try { Invoke-WebRequest -UseBasicParsing "http://localhost:8000/health" -TimeoutSec 3 | Out-Null; $ready = $true; break }
-    catch { Start-Sleep -Seconds 2 }
-}
-if (-not $ready) { Fail "The API did not start. Run 'docker compose logs api' in $Root to see why." }
-
-# --- agent environment ------------------------------------------------------
-Step "Preparing the camera agent (the first run downloads about 300 MB)"
-$VenvPython = Join-Path $Edge ".venv\Scripts\python.exe"
+# --- Python packages and model ----------------------------------------------
+Step "Installing Python packages (the first run downloads about 400 MB)"
 if (-not (Test-Path $VenvPython)) {
     $rest = @($Py | Select-Object -Skip 1)
-    & $Py[0] @rest -m venv (Join-Path $Edge ".venv")
+    & $Py[0] @rest -m venv $Venv
     Check "Creating the Python environment"
 }
-& $VenvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $Edge "requirements.txt") tzlocal
-Check "Installing the agent's Python packages"
+& $VenvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $Api "requirements.txt") -r (Join-Path $Edge "requirements.txt") tzlocal
+Check "Installing the Python packages"
 
 $Model = Join-Path $Edge "models\yolox_s.onnx"
 if (-not (Test-Path $Model)) {
+    Write-Host "Downloading the person detector (35 MB)"
     New-Item -ItemType Directory -Force (Join-Path $Edge "models") | Out-Null
     Invoke-WebRequest -UseBasicParsing $ModelUrl -OutFile "$Model.part"
-    Move-Item "$Model.part" $Model
+    Move-Item -Force "$Model.part" $Model
 }
+
+# --- dashboard build --------------------------------------------------------
+$commit = ""
+if (Get-Command git -ErrorAction SilentlyContinue) { $commit = Quiet { git -C $Root rev-parse HEAD } }
+$builtFile = Join-Path $Data "dashboard-built-from"
+$built = if (Test-Path $builtFile) { (Get-Content $builtFile -Raw).Trim() } else { "" }
+$needBuild = -not (Test-Path (Join-Path $Web ".next\BUILD_ID")) -or -not $commit -or $built -ne $commit
+if ($needBuild) {
+    Step "Building the dashboard (a few minutes the first time)"
+    Push-Location $Web
+    try {
+        & npm.cmd ci --no-audit --no-fund
+        Check "Installing the dashboard's packages"
+        & npm.cmd run build
+        Check "Building the dashboard"
+    } finally { Pop-Location }
+    if ($commit) { Set-Content -Path $builtFile -Value $commit }
+}
+
+# --- settings shared by the API and setup -----------------------------------
+$keyFile = Join-Path $Data "secret.key"
+if (-not (Test-Path $keyFile)) {
+    Set-Content -Path $keyFile -Value (& $VenvPython -c "import secrets; print(secrets.token_urlsafe(32))")
+}
+$env:SECRET_KEY = (Get-Content $keyFile -Raw).Trim()
+$env:DATABASE_URL = "sqlite:///" + (Join-Path $Data "retail-vision.db").Replace("\", "/")
+$env:PYTHONUTF8 = "1"
 
 $Timezone = ""
 if ($CameraSource) {
     $Timezone = Quiet { & $VenvPython -c "import tzlocal; print(tzlocal.get_localzone_name() or '')" }
-    if ($LASTEXITCODE -ne 0) { $Timezone = "" }
+    if ($LASTEXITCODE -ne 0 -or -not $Timezone) { $Timezone = "" }
 }
 
 # --- account, store, camera, device token -----------------------------------
 Step "Setting up your store"
-Push-Location $Root
-$output = docker compose exec -T -e "CAMERA_SOURCE=$CameraSource" -e "STORE_TIMEZONE=$Timezone" api python -m scripts.setup_local
+$env:CAMERA_SOURCE = $CameraSource
+$env:STORE_TIMEZONE = $Timezone
+Push-Location $Api
+try { $output = & $VenvPython -m scripts.setup_local } finally { Pop-Location }
 Check "Setting up the store"
-Pop-Location
+Remove-Item Env:CAMERA_SOURCE, Env:STORE_TIMEZONE
 $line = $output | Where-Object { $_ -like "RV_LOCAL *" } | Select-Object -Last 1
 if (-not $line) { Fail "Setup did not return a device token. Output was: $output" }
 $info = $line.Substring(9) | ConvertFrom-Json
 if ($CameraSource) { Set-Content -Path $Marker -Value (Get-Date -Format o) }
 
 # --- run --------------------------------------------------------------------
-Step "Running"
-Write-Host "Dashboard:  http://localhost:3000"
-Write-Host "Sign in:    $($info.email)  /  $($info.password)"
-Write-Host "Counts appear about a minute after someone walks through the camera's view."
-Write-Host "Draw your own zones under Cameras > Camera 1; the agent picks them up within a minute."
-Write-Host "Press Ctrl+C to stop the agent."
-Write-Host ""
-Start-Process "http://localhost:3000"
-Push-Location $Edge
+Step "Starting the API and dashboard"
+$apiLog = Join-Path $Logs "api.log"
+$webLog = Join-Path $Logs "dashboard.log"
+$processes = @()
 try {
-    & $VenvPython -m agent.main --api "http://localhost:8000" --token $info.token --outbox (Join-Path $Edge "outbox.sqlite")
+    $processes += Start-Process -PassThru -WindowStyle Hidden -WorkingDirectory $Api -FilePath $VenvPython `
+        -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000" `
+        -RedirectStandardOutput $apiLog -RedirectStandardError "$apiLog.err"
+    $processes += Start-Process -PassThru -WindowStyle Hidden -WorkingDirectory $Web -FilePath "node" `
+        -ArgumentList "node_modules\next\dist\bin\next", "start", "-H", "127.0.0.1", "-p", "3000" `
+        -RedirectStandardOutput $webLog -RedirectStandardError "$webLog.err"
+    WaitFor "http://127.0.0.1:8000/health" "API" "$apiLog.err"
+    WaitFor "http://127.0.0.1:3000/login" "dashboard" "$webLog.err"
+
+    Step "Running"
+    Write-Host "Dashboard:  http://localhost:3000"
+    Write-Host "Sign in:    $($info.email)  /  $($info.password)"
+    Write-Host "Counts appear about a minute after someone walks through the camera's view."
+    Write-Host "Draw your own zones under Cameras > Camera 1; the agent picks them up within a minute."
+    Write-Host "Press Ctrl+C to stop everything."
+    Write-Host ""
+    Start-Process "http://localhost:3000"
+    Push-Location $Edge
+    try {
+        & $VenvPython -m agent.main --api "http://127.0.0.1:8000" --token $info.token --outbox (Join-Path $Data "outbox.sqlite")
+    } finally { Pop-Location }
 } finally {
-    Pop-Location
+    Write-Host "Stopping the API and dashboard"
+    foreach ($p in $processes) {
+        if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    }
 }

@@ -10,4 +10,4 @@ edge/samples/*.avi
 *.sqlite-*
 .env
 .pytest_cache/
-.camera-configured
+data/

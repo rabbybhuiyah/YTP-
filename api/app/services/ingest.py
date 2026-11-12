@@ -6,13 +6,24 @@ import binascii
 from datetime import datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from ..db import IS_SQLITE
 from ..models import Camera, Device, DwellSample, Heatmap, IngestedBatch, MetricBucket, Zone, new_id
 from ..schemas.edge import HEATMAP_COLS, HEATMAP_ROWS, IngestResult, MetricsBatch
 
 MAX_FRAME_BYTES = 2_000_000
+CHUNK = 1000  # rows per statement; SQLite limits the number of bound values
+
+# Both dialects support INSERT ... ON CONFLICT with the same clauses.
+insert = sqlite_insert if IS_SQLITE else pg_insert
+
+
+def _chunks(rows: list[dict]):
+    for i in range(0, len(rows), CHUNK):
+        yield rows[i:i + CHUNK]
 
 
 def _valid_grid(grid: list[list[int]]) -> bool:
@@ -54,10 +65,10 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResul
             id=new_id(), camera_id=cam, zone_id=b.zone_id, metric=b.metric,
             bucket_start=b.bucket_start, value=b.value,
         )
-    if rows:
-        stmt = insert(MetricBucket).values(list(rows.values()))
+    for chunk in _chunks(list(rows.values())):
+        stmt = insert(MetricBucket).values(chunk)
         db.execute(stmt.on_conflict_do_update(
-            constraint="uq_metric_bucket", set_={"value": stmt.excluded.value}
+            index_elements=["zone_id", "metric", "bucket_start"], set_={"value": stmt.excluded.value}
         ))
 
     dwell = 0
@@ -68,8 +79,8 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResul
             if d.zone_id in zone_camera
         ]
         skipped += len(batch.dwell_samples) - len(samples)
-        if samples:
-            db.execute(insert(DwellSample).values(samples))
+        for chunk in _chunks(samples):
+            db.execute(insert(DwellSample).values(chunk))
         dwell = len(samples)
 
     heatmaps = 0
@@ -80,7 +91,7 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResul
         stmt = insert(Heatmap).values(
             id=new_id(), camera_id=h.camera_id, hour_start=h.hour_start, grid=h.grid
         )
-        db.execute(stmt.on_conflict_do_update(constraint="uq_heatmap", set_={"grid": stmt.excluded.grid}))
+        db.execute(stmt.on_conflict_do_update(index_elements=["camera_id", "hour_start"], set_={"grid": stmt.excluded.grid}))
         heatmaps += 1
 
     now = datetime.now(timezone.utc)

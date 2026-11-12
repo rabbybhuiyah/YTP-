@@ -14,10 +14,9 @@ import random
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import delete, insert, select
 
-from app.db import SessionLocal
+from app.db import IS_SQLITE, SessionLocal, init_db
 from app.models import (
     Camera, Device, DwellSample, Heatmap, Membership, MetricBucket, Organization, Store, User, Zone, new_id,
 )
@@ -50,6 +49,8 @@ def main() -> None:
     rnd = random.Random(7)
     tz = ZoneInfo(args.timezone)
 
+    if IS_SQLITE:
+        init_db()
     with SessionLocal() as db:
         old = db.scalar(select(User).where(User.email == EMAIL))
         if old:
@@ -114,10 +115,10 @@ def main() -> None:
                         grid[int(y * 36)][int(x * 64)] += 1
             t += timedelta(minutes=1)
 
-        for i in range(0, len(buckets), 5000):
-            db.execute(insert(MetricBucket).values(buckets[i:i + 5000]))
-        for i in range(0, len(dwell), 5000):
-            db.execute(insert(DwellSample).values(dwell[i:i + 5000]))
+        for i in range(0, len(buckets), 1000):
+            db.execute(insert(MetricBucket).values(buckets[i:i + 1000]))
+        for i in range(0, len(dwell), 1000):
+            db.execute(insert(DwellSample).values(dwell[i:i + 1000]))
         for hour, grid in heat.items():
             db.add(Heatmap(camera_id=camera.id, hour_start=hour, grid=grid))
         db.commit()

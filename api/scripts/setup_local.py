@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.db import SessionLocal
+from app.db import IS_SQLITE, SessionLocal, init_db
 from app.models import Camera, Device, Membership, Organization, Store, User, Zone
 from app.security import encrypt, hash_password, new_token, token_hash
 
@@ -76,6 +76,8 @@ def setup(db: Session, camera_source: str | None = None, timezone: str | None = 
 
 
 def main() -> None:
+    if IS_SQLITE:
+        init_db()
     with SessionLocal() as db:
         result = setup(db, os.environ.get("CAMERA_SOURCE") or None, os.environ.get("STORE_TIMEZONE") or None)
     print("RV_LOCAL " + json.dumps(result))
