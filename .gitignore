@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+.next/
+*.onnx
+edge/samples/*.mp4
+edge/samples/*.avi
+*.sqlite
+*.sqlite-*
+.env
+.pytest_cache/

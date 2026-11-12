@@ -1,0 +1,8 @@
+numpy
+opencv-python-headless
+onnxruntime
+supervision
+httpx
+pydantic>=2
+pytest
+trackers
