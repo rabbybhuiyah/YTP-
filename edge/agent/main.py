@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sys
 import threading
 import time
 from pathlib import Path
@@ -55,9 +56,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outbox", default="outbox.sqlite")
     p.add_argument("--reload-seconds", type=float, default=60.0,
                    help="how often to check the cloud for changed cameras and zones")
+    p.add_argument("--log-file", help="also write the log to this file")
     p.add_argument("--print", dest="echo", action="store_true", help="print batches to stdout")
     args = p.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    # Log to stdout, not stderr: Windows PowerShell 5 can treat a program's
+    # stderr output as a failure and stop the script that started it.
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if args.log_file:
+        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", handlers=handlers)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is noise
 
     uplink = Uplink(args.api, args.token) if args.api and args.token else None
     if args.config:

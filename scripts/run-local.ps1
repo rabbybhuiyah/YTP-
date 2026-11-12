@@ -184,10 +184,22 @@ try {
     Write-Host "Press Ctrl+C to stop everything."
     Write-Host ""
     Start-Process "http://localhost:3000"
+    $agentLog = Join-Path $Logs "agent.log"
     Push-Location $Edge
+    # Errors set to "continue" so that output from the agent can never stop this script.
+    $ErrorActionPreference = "Continue"
     try {
-        & $VenvPython -m agent.main --api "http://127.0.0.1:8000" --token $info.token --outbox (Join-Path $Data "outbox.sqlite")
-    } finally { Pop-Location }
+        & $VenvPython -m agent.main --api "http://127.0.0.1:8000" --token $info.token `
+            --outbox (Join-Path $Data "outbox.sqlite") --log-file $agentLog
+        $agentExit = $LASTEXITCODE
+    } finally {
+        Pop-Location
+        $ErrorActionPreference = "Stop"
+    }
+    if ($agentExit -ne 0) {
+        Write-Host ""
+        Write-Host "The camera agent stopped unexpectedly (exit code $agentExit). Its log is $agentLog" -ForegroundColor Red
+    }
 } finally {
     Write-Host "Stopping the API and dashboard"
     foreach ($p in $processes) {
