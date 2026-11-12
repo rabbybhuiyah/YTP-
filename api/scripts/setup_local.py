@@ -46,6 +46,9 @@ def setup(db: Session, camera_source: str | None = None, timezone: str | None = 
         db.add(Membership(user_id=user.id, org_id=org.id, role="owner"))
         org_id = org.id
     else:
+        # Always reset to the known local password, so the printed login works
+        # even if the account was created or changed some other way.
+        user.password_hash = hash_password(PASSWORD)
         org_id = db.scalar(select(Membership.org_id).where(Membership.user_id == user.id))
 
     store = db.scalar(select(Store).where(Store.org_id == org_id).order_by(Store.created_at))

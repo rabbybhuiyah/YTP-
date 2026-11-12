@@ -31,3 +31,14 @@ def test_setup_local_is_repeatable(db):
 
     c = TestClient(app)
     assert c.post("/auth/login", json={"email": first["email"], "password": first["password"]}).status_code == 200
+
+
+def test_setup_local_resets_the_local_password(db):
+    from app.security import hash_password
+
+    setup(db)
+    db.scalar(select(User)).password_hash = hash_password("something-else")
+    db.commit()
+    info = setup(db)
+    r = TestClient(app).post("/auth/login", json={"email": info["email"], "password": info["password"]})
+    assert r.status_code == 200
