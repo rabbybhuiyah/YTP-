@@ -200,6 +200,13 @@ try {
     if ($agentExit -ne 0) {
         Write-Host ""
         Write-Host "The camera agent stopped unexpectedly (exit code $agentExit). Its log is $agentLog" -ForegroundColor Red
+        Write-Host "Last lines of the log:" -ForegroundColor Red
+        Get-Content $agentLog -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+        $crash = "$agentLog.crash"
+        if ((Test-Path $crash) -and (Get-Item $crash).Length -gt 0) {
+            Write-Host "Crash details:" -ForegroundColor Red
+            Get-Content $crash -Tail 25 | ForEach-Object { Write-Host "  $_" }
+        }
     }
 } finally {
     Write-Host "Stopping the API and dashboard"

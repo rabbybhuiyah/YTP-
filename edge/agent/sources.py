@@ -105,6 +105,7 @@ def live_frames(
             time.sleep(seconds)
 
     while not _stopped(stop):
+        log.info("opening %s (opencv %s)", redact(source), cv2.__version__)
         cap = open_capture(source)
         if not cap.isOpened():
             log.warning("cannot open %s, retrying in %.0fs", redact(source), reconnect_delay)

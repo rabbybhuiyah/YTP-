@@ -3,8 +3,12 @@ from __future__ import annotations
 
 from typing import Protocol
 
+import logging
+
 import cv2
 import numpy as np
+
+log = logging.getLogger("detector")
 
 
 class Detector(Protocol):
@@ -27,7 +31,9 @@ class YoloxDetector:
 
         providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider")
                      if p in ort.get_available_providers()]
+        log.info("loading detector %s (onnxruntime %s, %s)", model_path, ort.__version__, providers)
         self._session = ort.InferenceSession(model_path, providers=providers)
+        log.info("detector loaded")
         inp = self._session.get_inputs()[0]
         self._input_name = inp.name
         self._size = (int(inp.shape[2]), int(inp.shape[3]))  # h, w

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from collections.abc import Iterable, Iterator
 
 import cv2
@@ -11,6 +12,8 @@ from .aggregator import CameraAggregator
 from .contract import CameraConfig, MetricsBatch, ReferenceFrame
 from .detector import Detector
 from .tracker import PersonTracker
+
+log = logging.getLogger("pipeline")
 
 
 def reference_frame(camera_id: str, frame: np.ndarray, boxes: np.ndarray, max_width: int = 960) -> ReferenceFrame:
@@ -42,7 +45,11 @@ def run_camera(
     last_ts: float | None = None
     for frame, ts in frames:
         h, w = frame.shape[:2]
+        if last_ts is None:
+            log.info("first frame from %s: %dx%d", camera.name, w, h)
         boxes = detector.detect(frame)
+        if last_ts is None:
+            log.info("first detection on %s: %d people", camera.name, len(boxes))
         batch = aggregator.update(tracker.update(boxes, w, h), ts)
         if last_ts is None:
             batch.reference_frames.append(reference_frame(camera.id, frame, boxes))

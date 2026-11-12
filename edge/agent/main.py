@@ -12,6 +12,7 @@ camera, or a path to a video file.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import logging
 import sys
@@ -66,6 +67,11 @@ def main(argv: list[str] | None = None) -> int:
         handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", handlers=handlers)
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is noise
+    # If a native library (ONNX Runtime, OpenCV) crashes, print the Python stack
+    # of every thread first, so the log shows which step it was.
+    crash_file = open(f"{args.log_file}.crash", "w", encoding="utf-8") if args.log_file else sys.stdout
+    faulthandler.enable(file=crash_file, all_threads=True)
+    log.info("agent starting: python %s, %s", sys.version.split()[0], sys.platform)
 
     uplink = Uplink(args.api, args.token) if args.api and args.token else None
     if args.config:
