@@ -150,14 +150,18 @@ def main(argv: list[str] | None = None) -> int:
                 supervisor.poll()
                 next_poll = time.time() + args.reload_seconds
     except KeyboardInterrupt:
-        log.info("stopping")
-    supervisor.stop()
-    if live_server is not None:
-        live_server.stop()
-    if outbox is not None and uplink is not None:
-        uplink.drain(outbox, max_attempts=3)
-        if outbox.pending():
-            log.warning("%d batches still queued in %s", outbox.pending(), args.outbox)
+        log.info("stopping (press Ctrl+C again to quit at once)")
+    try:
+        supervisor.stop()
+        if live_server is not None:
+            live_server.stop()
+        if outbox is not None and uplink is not None:
+            uplink.drain(outbox, max_attempts=3)
+            if outbox.pending():
+                log.warning("%d batches still queued in %s; they are sent next time", outbox.pending(), args.outbox)
+    except KeyboardInterrupt:
+        # Unsent counts stay in the outbox file and go out on the next start.
+        log.info("quit before finishing; unsent counts are kept for next time")
     return 0
 
 
