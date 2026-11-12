@@ -108,9 +108,13 @@ class CameraAggregator:
             add(zid, "occupancy_peak", self._occ_peak[zid])
         batch.dwell_samples.extend(self._dwell)
         self._reset_minute()
-
-    def _close_hour(self, batch: MetricsBatch) -> None:
+        # The hour so far, every minute, so the dashboard's heatmap is live. The
+        # cloud replaces the stored grid for this hour, so resending is harmless.
         if not self._heatmap.is_empty():
             batch.heatmaps.append(
-                Heatmap(camera_id=self.camera.id, hour_start=_dt(self._hour), grid=self._heatmap.take())
+                Heatmap(camera_id=cam, hour_start=_dt(self._hour), grid=self._heatmap.snapshot())
             )
+
+    def _close_hour(self, batch: MetricsBatch) -> None:
+        """Called right after _close_minute, which has already sent the hour's final grid."""
+        self._heatmap.take()

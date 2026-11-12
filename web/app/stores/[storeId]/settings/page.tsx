@@ -96,7 +96,7 @@ export default function Settings() {
                 <input id="cname" required value={cam.name} onChange={(e) => setCam({ ...cam, name: e.target.value })} placeholder="Entrance" />
               </div>
               <div className="field">
-                <label htmlFor="curl">Stream address (RTSP), as reachable from the store’s device</label>
+                <label htmlFor="curl">Stream address (RTSP) as reachable from the store’s device, or webcam:0 for a camera plugged into it</label>
                 <input id="curl" value={cam.rtsp_url} onChange={(e) => setCam({ ...cam, rtsp_url: e.target.value })} placeholder="rtsp://user:password@192.168.1.20/stream1" autoComplete="off" />
               </div>
               <button>Add camera</button>

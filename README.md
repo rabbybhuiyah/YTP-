@@ -10,7 +10,47 @@ api/    FastAPI + PostgreSQL: accounts, stores, cameras, zones, devices, ingesti
 web/    Next.js dashboard: overview, zone editor with heatmap, store settings
 ```
 
-## Run it
+## Run on Windows with your own camera
+
+Everything runs on your PC: the dashboard, API and database in Docker Desktop, and
+the camera agent in Python. It works with a network camera that offers RTSP (IMOU,
+Dahua, Hikvision and most CCTV) or a USB webcam.
+
+Install once: [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+[Python 3.12](https://www.python.org/downloads/) (tick "Add python.exe to PATH") and
+[Git](https://git-scm.com/download/win). Start Docker Desktop, then in PowerShell:
+
+```powershell
+git clone https://github.com/rabbybhuiyah-crypto/YTP-.git retail-vision
+```
+
+```powershell
+cd retail-vision
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
+```
+
+The script asks for the camera's IP address and password, starts everything, opens
+http://localhost:3000 and prints the login. Counts appear about a minute after someone
+walks through the view. Draw your own zones under the camera's page; the agent follows
+changes within a minute. Add `-Reconfigure` to the last command to change the camera.
+
+**IMOU cameras (Ranger 2 and similar).** Find the IP address in the Imou Life app
+(device settings → network information) or in your router's device list. The username
+is `admin`; the password is the device password, which is the safety code on the label
+under the camera unless you changed it. The script uses the standard IMOU/Dahua address
+`rtsp://admin:PASSWORD@IP:554/cam/realmonitor?channel=1&subtype=1` (the lower-resolution
+stream, which is enough for counting and lighter on the PC). If it will not connect:
+turn off video encryption for the camera in the Imou Life app, make sure the PC and
+camera are on the same network, and test the address in VLC (Media → Open Network
+Stream). The PC must stay on for counting to continue.
+
+The dashboard is reachable only from this PC and uses a fixed local password; do not
+expose ports 3000 or 8000 to the internet with this setup.
+
+## Run it with demo data
 
 ```bash
 docker compose up --build
@@ -37,8 +77,8 @@ mkdir -p models && curl -L -o models/yolox_s.onnx https://github.com/Megvii-Base
 python -m agent.main --api http://localhost:8000 --token DEVICE_TOKEN --video CAMERA_ID=clip.mp4 --end-now
 ```
 
-Without `--video`, the agent reads each camera's RTSP address from the cloud
-configuration. `python -m agent.main --config samples/config.json --video cam-1=clip.mp4 --print`
+Without `--video`, the agent reads each camera's source from the cloud configuration
+(an RTSP address, or `webcam:0`), runs until stopped and follows zone changes. `python -m agent.main --config samples/config.json --video cam-1=clip.mp4 --print`
 runs fully offline and prints the buckets.
 
 ## Tests

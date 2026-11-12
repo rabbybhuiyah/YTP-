@@ -19,6 +19,9 @@ class HeatmapAccumulator:
                 c = min(int(t.x * self.cols), self.cols - 1)
                 self.grid[r, c] += 1
 
+    def snapshot(self) -> list[list[int]]:
+        return self.grid.tolist()
+
     def take(self) -> list[list[int]]:
         out = self.grid.tolist()
         self.grid[:] = 0

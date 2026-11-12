@@ -3,8 +3,11 @@
 Offline, printing buckets from a recorded clip:
     python -m agent.main --config samples/config.json --video cam-1=samples/store.mp4 --print
 
-Connected to the cloud:
+Connected to the cloud (runs until stopped, follows zone changes made in the dashboard):
     python -m agent.main --api https://api.example.com --token DEVICE_TOKEN
+
+A camera's source is an RTSP/HTTP address, "webcam:0" for this computer's
+camera, or a path to a video file.
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ from .contract import CameraConfig, EdgeConfig, MetricsBatch
 from .detector import YoloxDetector
 from .pipeline import run_camera
 from .sources import file_frames, is_live, live_frames, video_duration
+from .supervisor import Supervisor
 from .uplink import Uplink
 
 log = logging.getLogger("agent")
@@ -49,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default=str(DEFAULT_MODEL))
     p.add_argument("--fps", type=float, default=5.0)
     p.add_argument("--outbox", default="outbox.sqlite")
+    p.add_argument("--reload-seconds", type=float, default=60.0,
+                   help="how often to check the cloud for changed cameras and zones")
     p.add_argument("--print", dest="echo", action="store_true", help="print batches to stdout")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -73,29 +79,43 @@ def main(argv: list[str] | None = None) -> int:
                 outbox.put(batch)
                 uplink.drain(outbox)
 
-    def work(camera: CameraConfig) -> None:
+    def work(camera: CameraConfig, stop: threading.Event) -> None:
         source = overrides.get(camera.id, camera.source)
         if not source:
             log.warning("camera %s has no source, skipping", camera.name)
             return
-        if is_live(source):
-            frames = live_frames(source, args.fps)
-        else:
-            start = time.time() - video_duration(source) if args.end_now else time.time()
-            frames = file_frames(source, args.fps, start)
-        detector = YoloxDetector(args.model)  # one session per camera thread
-        for batch in run_camera(camera, frames, detector, args.fps):
-            handle(batch)
+        try:
+            if is_live(source):
+                frames = live_frames(source, args.fps, stop)
+            else:
+                start = time.time() - video_duration(source) if args.end_now else time.time()
+                frames = file_frames(source, args.fps, start, stop)
+            detector = YoloxDetector(args.model)  # one session per camera thread
+            for batch in run_camera(camera, frames, detector, args.fps):
+                handle(batch)
+        except Exception:
+            log.exception("camera %s failed", camera.name)
+            return
         log.info("camera %s finished", camera.name)
 
-    threads = [threading.Thread(target=work, args=(c,), daemon=True) for c in config.cameras]
-    for t in threads:
-        t.start()
+    # Connected with no local overrides: run until interrupted and follow
+    # configuration changes made in the dashboard. Otherwise: run the given
+    # sources to their end and exit.
+    follow = uplink is not None and not args.config and not overrides
+    supervisor = Supervisor(work, fetch=uplink.fetch_config if follow else None)
+    supervisor.start(config)
+    if follow and not config.cameras:
+        log.info("no cameras configured yet; add one in the dashboard")
     try:
-        while any(t.is_alive() for t in threads):
+        next_poll = time.time() + args.reload_seconds
+        while follow or supervisor.alive():
             time.sleep(0.5)
+            if follow and time.time() >= next_poll:
+                supervisor.poll()
+                next_poll = time.time() + args.reload_seconds
     except KeyboardInterrupt:
         log.info("stopping")
+    supervisor.stop()
     if outbox is not None and uplink is not None:
         uplink.drain(outbox, max_attempts=3)
         if outbox.pending():
