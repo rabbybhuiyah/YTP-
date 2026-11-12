@@ -32,7 +32,8 @@ def _valid_grid(grid: list[list[int]]) -> bool:
     )
 
 
-def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResult:
+def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> tuple[list[str], IngestResult]:
+    """Returns the ids of cameras that got a new still, and the counts applied."""
     # Everything is checked against the device's own store: a device can never
     # write to another store's cameras or zones, whatever ids it sends.
     camera_ids = set(db.scalars(select(Camera.id).where(Camera.store_id == device.store_id)))
@@ -95,6 +96,7 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResul
         heatmaps += 1
 
     now = datetime.now(timezone.utc)
+    new_stills: list[str] = []
     for f in batch.reference_frames:
         try:
             jpeg = base64.b64decode(f.jpeg_base64, validate=True)
@@ -107,10 +109,11 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResul
         camera = db.get(Camera, f.camera_id)
         camera.reference_frame = jpeg
         camera.reference_frame_at = now
+        new_stills.append(camera.id)
 
     device.last_seen_at = now
     db.commit()
-    return IngestResult(
+    return new_stills, IngestResult(
         duplicate=not first_time, buckets=len(rows), dwell_samples=dwell,
         heatmaps=heatmaps, skipped=skipped,
     )

@@ -108,6 +108,35 @@ class DeviceCreated(DeviceOut):
     token: str  # shown once
 
 
+class VisionObject(BaseModel):
+    name: str
+    score: float
+    box: tuple[float, float, float, float]
+
+
+class VisionLabel(BaseModel):
+    name: str
+    score: float
+
+
+class VisionLatest(BaseModel):
+    analysed_at: datetime
+    labels: list[VisionLabel]
+    objects: list[VisionObject]
+    error: str | None
+
+
+class VisionOut(BaseModel):
+    configured: bool  # an API key is set on the server
+    enabled: bool
+    interval_minutes: float
+    latest: VisionLatest | None
+
+
+class VisionIn(BaseModel):
+    enabled: bool
+
+
 class Stat(BaseModel):
     value: float | None
     previous: float | None = None

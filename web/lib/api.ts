@@ -12,6 +12,11 @@ export type Summary = {
 };
 export type SeriesPoint = { t: string; value: number | null };
 export type Series = { metric: string; granularity: "minute" | "hour" | "day"; points: SeriesPoint[] };
+export type VisionObject = { name: string; score: number; box: [number, number, number, number] };
+export type Vision = {
+  configured: boolean; enabled: boolean; interval_minutes: number;
+  latest: { analysed_at: string; labels: { name: string; score: number }[]; objects: VisionObject[]; error: string | null } | null;
+};
 export type Heatmap = { rows: number; cols: number; grid: number[][]; max: number };
 
 export class ApiError extends Error {

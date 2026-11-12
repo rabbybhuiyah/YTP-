@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, LargeBinary, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import Mapped, mapped_column
@@ -166,3 +166,24 @@ class IngestedBatch(Base):
     )
     batch_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     received_at: Mapped[datetime] = created()
+
+
+class VisionSetting(Base):
+    """Per-camera switch for Google Cloud Vision scene description (off unless turned on)."""
+
+    __tablename__ = "vision_settings"
+    camera_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class VisionResult(Base):
+    __tablename__ = "vision_results"
+    __table_args__ = (Index("ix_vision_results_camera_time", "camera_id", "analysed_at"),)
+    id: Mapped[str] = pk()
+    camera_id: Mapped[str] = mapped_column(String(36), ForeignKey("cameras.id", ondelete="CASCADE"))
+    analysed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    labels: Mapped[list] = mapped_column(Json, default=list)   # [{"name", "score"}]
+    objects: Mapped[list] = mapped_column(Json, default=list)  # [{"name", "score", "box": [x1, y1, x2, y2]}]
+    error: Mapped[str | None] = mapped_column(String(500))

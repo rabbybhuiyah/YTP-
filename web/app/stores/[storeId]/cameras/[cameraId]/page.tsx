@@ -2,8 +2,9 @@
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Shell } from "@/components/Shell";
+import { VisionPanel } from "@/components/VisionPanel";
 import { ZoneEditor } from "@/components/ZoneEditor";
-import type { Camera, Heatmap, Me, Zone } from "@/lib/api";
+import type { Camera, Heatmap, Me, Vision, Zone } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 
 const HEAT = [{ label: "Off", hours: 0 }, { label: "24 hours", hours: 24 }, { label: "7 days", hours: 168 }];
@@ -20,6 +21,9 @@ export default function CameraPage() {
     return `/cameras/${cameraId}/heatmap?from=${new Date(to.getTime() - hours * 3_600_000).toISOString()}&to=${to.toISOString()}`;
   }, [cameraId, hours]);
   const heat = useApi<Heatmap>(heatPath);
+  const vision = useApi<Vision>(`/cameras/${cameraId}/vision`, 60_000);
+  const [showObjects, setShowObjects] = useState(true);
+  const objects = showObjects && vision.data?.latest && !vision.data.latest.error ? vision.data.latest.objects : [];
   const showHeat = hours > 0 && heat.data && heat.data.max > 0;
 
   return (
@@ -45,7 +49,18 @@ export default function CameraPage() {
           zones={zones.data}
           canEdit={me.data?.role !== "viewer"}
           heatmap={showHeat ? heat.data : null}
+          objects={objects}
           onChanged={zones.reload}
+        />
+      )}
+      {camera.data && (
+        <VisionPanel
+          cameraId={cameraId}
+          vision={vision.data}
+          canEdit={me.data?.role !== "viewer"}
+          showObjects={showObjects}
+          onShowObjects={setShowObjects}
+          onChanged={vision.reload}
         />
       )}
       {hours > 0 && (

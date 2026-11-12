@@ -8,10 +8,11 @@ Needs Python 3.10+ and Node.js 20.9+.
 
     powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
     powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1 -Reconfigure   (change the camera)
+    powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1 -SetGoogleVisionKey   (optional scene description)
 
 Ctrl+C stops everything.
 #>
-param([switch]$Reconfigure)
+param([switch]$Reconfigure, [switch]$SetGoogleVisionKey)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -141,6 +142,20 @@ if (-not (Test-Path $keyFile)) {
 $env:SECRET_KEY = (Get-Content $keyFile -Raw).Trim()
 $env:DATABASE_URL = "sqlite:///" + (Join-Path $Data "retail-vision.db").Replace("\", "/")
 $env:PYTHONUTF8 = "1"
+
+# Optional: Google Cloud Vision API key for scene description, kept in a file
+# (never on the command line, so it does not end up in the shell history).
+$visionKeyFile = Join-Path $Data "google-vision.key"
+if ($SetGoogleVisionKey) {
+    Step "Google Cloud Vision"
+    Write-Host "Paste an API key from Google Cloud (APIs & Services > Credentials) with the Cloud Vision API enabled."
+    Write-Host "Leave it empty and press Enter to remove the saved key."
+    $secureKey = Read-Host "API key" -AsSecureString
+    $plainKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)).Trim()
+    if ($plainKey) { Set-Content -Path $visionKeyFile -Value $plainKey; Write-Host "Saved." }
+    elseif (Test-Path $visionKeyFile) { Remove-Item $visionKeyFile; Write-Host "Removed." }
+}
+if (Test-Path $visionKeyFile) { $env:GOOGLE_VISION_API_KEY = (Get-Content $visionKeyFile -Raw).Trim() }
 
 $Timezone = ""
 if ($CameraSource) {

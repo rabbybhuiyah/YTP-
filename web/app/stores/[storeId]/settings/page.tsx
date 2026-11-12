@@ -108,7 +108,7 @@ export default function Settings() {
         <div className="card" style={{ gridColumn: "1 / -1" }}>
           <h2>Edge devices</h2>
           <p className="small muted" style={{ margin: "4px 0 10px" }}>
-            The computer in the store that watches the cameras. Video is analysed there and never uploaded; only counts are sent.
+            The computer in the store that watches the cameras. Video is analysed there and never uploaded; only counts and a blurred still every few minutes are sent. A camera’s still goes to Google only if you switch on scene description for it.
           </p>
           {devices.data && devices.data.length > 0 && (
             <table>

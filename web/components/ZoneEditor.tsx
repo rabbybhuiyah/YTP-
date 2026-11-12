@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { api, frameUrl, type Camera, type Heatmap, type Pt, type Zone, type ZoneKind } from "@/lib/api";
+import { api, frameUrl, type Camera, type Heatmap, type Pt, type VisionObject, type Zone, type ZoneKind } from "@/lib/api";
 import { HeatmapLayer } from "./HeatmapLayer";
 
 const KIND: Record<ZoneKind, { label: string; colour: string; help: string }> = {
@@ -10,8 +10,8 @@ const KIND: Record<ZoneKind, { label: string; colour: string; help: string }> = 
 };
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
-export function ZoneEditor({ camera, zones, canEdit, heatmap, onChanged }: {
-  camera: Camera; zones: Zone[]; canEdit: boolean; heatmap: Heatmap | null; onChanged: () => void;
+export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], onChanged }: {
+  camera: Camera; zones: Zone[]; canEdit: boolean; heatmap: Heatmap | null; objects?: VisionObject[]; onChanged: () => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 450 });
@@ -127,6 +127,12 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, onChanged }: {
             ? <img src={frameUrl(camera.id, camera.reference_frame_at)} alt={`View from ${camera.name}`} draggable={false} onError={() => setFailedFrame(camera.reference_frame_at)} />
             : <div className="placeholder">No camera image yet. It appears here the first time this store’s edge device connects. You can still draw zones now.</div>}
           {heatmap && <HeatmapLayer data={heatmap} />}
+          {objects.map((o, i) => (
+            <div key={i} className="vision-box" style={{
+              left: `${o.box[0] * 100}%`, top: `${o.box[1] * 100}%`,
+              width: `${(o.box[2] - o.box[0]) * 100}%`, height: `${(o.box[3] - o.box[1]) * 100}%`,
+            }}><span>{o.name} {Math.round(o.score * 100)}%</span></div>
+          ))}
           <svg>
             {local.map((z) => shape(z.kind, z.points, z.id, z.name, z.id))}
             {tool && shape(tool, draft, "draft")}

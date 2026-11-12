@@ -40,6 +40,15 @@ under the camera's page; the agent follows changes within a minute. Ctrl+C stops
 everything. Add `-Reconfigure` to the last command to change the camera. Logs are in
 `data\logs`.
 
+**Scene description with Google Cloud Vision (optional).** The camera page can show
+what Google's Vision API sees in a camera's still image (labels such as "Shelf" or
+"Box", and boxes around objects). It is off until you switch it on per camera, analyses
+at most one still every 15 minutes (`VISION_INTERVAL_MINUTES`), and sends that still,
+with people blurred, to Google. Google bills per image analysed. To set it up, create a
+Google Cloud project, enable the Cloud Vision API and billing, create an API key
+(APIs & Services → Credentials), then run the script once with `-SetGoogleVisionKey`
+and paste the key when asked. It is saved in `data\google-vision.key`.
+
 **IMOU cameras (Ranger 2 and similar).** Find the IP address in the Imou Life app
 (device settings → network information) or in your router's device list. The username
 is `admin`; the password is the device password, which is the safety code on the label

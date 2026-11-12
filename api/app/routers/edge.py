@@ -1,7 +1,7 @@
 """Endpoints called by edge devices, authenticated with a device token."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from ..models import Camera, Device, Store, Zone
 from ..schemas.edge import CameraConfig, EdgeConfig, IngestResult, MetricsBatch, ZoneConfig
 from ..security import decrypt
 from ..services.ingest import apply_batch
+from ..services.vision import analyse_if_due
 from ..services.tenancy import get_device
 
 router = APIRouter(prefix="/edge/v1", tags=["edge"])
@@ -42,5 +43,11 @@ def config(device: Device = Depends(get_device), db: Session = Depends(get_db)):
 
 
 @router.post("/metrics", response_model=IngestResult)
-def metrics(batch: MetricsBatch, device: Device = Depends(get_device), db: Session = Depends(get_db)):
-    return apply_batch(db, device, batch)
+def metrics(
+    batch: MetricsBatch, background: BackgroundTasks,
+    device: Device = Depends(get_device), db: Session = Depends(get_db),
+):
+    new_stills, result = apply_batch(db, device, batch)
+    for camera_id in new_stills:  # after the response, so the device is not kept waiting
+        background.add_task(analyse_if_due, camera_id)
+    return result
