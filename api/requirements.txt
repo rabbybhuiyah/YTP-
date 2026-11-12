@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy>=2
+psycopg[binary]
+alembic
+argon2-cffi
+cryptography
+email-validator
+numpy
+httpx
+pytest

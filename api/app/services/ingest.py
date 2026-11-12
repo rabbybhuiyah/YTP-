@@ -1,0 +1,105 @@
+"""Applies a batch from an edge device. Safe to call twice with the same batch."""
+from __future__ import annotations
+
+import base64
+import binascii
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from ..models import Camera, Device, DwellSample, Heatmap, IngestedBatch, MetricBucket, Zone, new_id
+from ..schemas.edge import HEATMAP_COLS, HEATMAP_ROWS, IngestResult, MetricsBatch
+
+MAX_FRAME_BYTES = 2_000_000
+
+
+def _valid_grid(grid: list[list[int]]) -> bool:
+    return len(grid) == HEATMAP_ROWS and all(
+        len(row) == HEATMAP_COLS and all(v >= 0 for v in row) for row in grid
+    )
+
+
+def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> IngestResult:
+    # Everything is checked against the device's own store: a device can never
+    # write to another store's cameras or zones, whatever ids it sends.
+    camera_ids = set(db.scalars(select(Camera.id).where(Camera.store_id == device.store_id)))
+    zone_camera = dict(
+        db.execute(
+            select(Zone.id, Zone.camera_id)
+            .join(Camera, Camera.id == Zone.camera_id)
+            .where(Camera.store_id == device.store_id)
+        ).all()
+    )
+    skipped = 0
+
+    first_time = (
+        db.execute(
+            insert(IngestedBatch)
+            .values(device_id=device.id, batch_id=batch.batch_id)
+            .on_conflict_do_nothing()
+            .returning(IngestedBatch.batch_id)
+        ).first()
+        is not None
+    )
+
+    rows = {}
+    for b in batch.buckets:
+        cam = zone_camera.get(b.zone_id)
+        if cam is None:  # zone deleted since the device last fetched its config
+            skipped += 1
+            continue
+        rows[(b.zone_id, b.metric, b.bucket_start)] = dict(
+            id=new_id(), camera_id=cam, zone_id=b.zone_id, metric=b.metric,
+            bucket_start=b.bucket_start, value=b.value,
+        )
+    if rows:
+        stmt = insert(MetricBucket).values(list(rows.values()))
+        db.execute(stmt.on_conflict_do_update(
+            constraint="uq_metric_bucket", set_={"value": stmt.excluded.value}
+        ))
+
+    dwell = 0
+    if first_time:
+        samples = [
+            dict(id=new_id(), zone_id=d.zone_id, ended_at=d.ended_at, seconds=d.seconds)
+            for d in batch.dwell_samples
+            if d.zone_id in zone_camera
+        ]
+        skipped += len(batch.dwell_samples) - len(samples)
+        if samples:
+            db.execute(insert(DwellSample).values(samples))
+        dwell = len(samples)
+
+    heatmaps = 0
+    for h in batch.heatmaps:
+        if h.camera_id not in camera_ids or not _valid_grid(h.grid):
+            skipped += 1
+            continue
+        stmt = insert(Heatmap).values(
+            id=new_id(), camera_id=h.camera_id, hour_start=h.hour_start, grid=h.grid
+        )
+        db.execute(stmt.on_conflict_do_update(constraint="uq_heatmap", set_={"grid": stmt.excluded.grid}))
+        heatmaps += 1
+
+    now = datetime.now(timezone.utc)
+    for f in batch.reference_frames:
+        try:
+            jpeg = base64.b64decode(f.jpeg_base64, validate=True)
+        except (binascii.Error, ValueError):
+            skipped += 1
+            continue
+        if f.camera_id not in camera_ids or not jpeg.startswith(b"\xff\xd8") or len(jpeg) > MAX_FRAME_BYTES:
+            skipped += 1
+            continue
+        camera = db.get(Camera, f.camera_id)
+        camera.reference_frame = jpeg
+        camera.reference_frame_at = now
+
+    device.last_seen_at = now
+    db.commit()
+    return IngestResult(
+        duplicate=not first_time, buckets=len(rows), dwell_samples=dwell,
+        heatmaps=heatmaps, skipped=skipped,
+    )
