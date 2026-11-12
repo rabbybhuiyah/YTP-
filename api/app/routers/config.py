@@ -18,6 +18,7 @@ def _camera_out(c: Camera) -> CameraOut:
     return CameraOut(
         id=c.id, store_id=c.store_id, name=c.name,
         has_stream_url=bool(c.rtsp_url_encrypted), has_reference_frame=c.reference_frame_at is not None,
+        reference_frame_at=c.reference_frame_at,
     )
 
 
@@ -103,7 +104,7 @@ def reference_frame(camera_id: str, ctx: Ctx = Depends(get_ctx), db: Session = D
     jpeg = db.scalar(select(Camera.reference_frame).where(Camera.id == camera.id))
     if not jpeg:
         raise HTTPException(status_code=404, detail="No reference frame yet")
-    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 # Zones ----------------------------------------------------------------------

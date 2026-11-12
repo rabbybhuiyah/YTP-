@@ -63,6 +63,7 @@ class CameraOut(BaseModel):
     name: str
     has_stream_url: bool
     has_reference_frame: bool
+    reference_frame_at: datetime | None = None
 
 
 class ZoneIn(BaseModel):

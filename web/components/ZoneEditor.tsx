@@ -26,7 +26,9 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, onChanged }: {
     ? zones.map((z) => (z.id === moved.zone ? { ...z, points: moved.points } : z))
     : zones;
   const [error, setError] = useState<string | null>(null);
-  const [frameOk, setFrameOk] = useState(camera.has_reference_frame);
+  // Keyed by the still's timestamp, so a new still clears an earlier load error.
+  const [failedFrame, setFailedFrame] = useState<string | null>(null);
+  const frameOk = camera.has_reference_frame && failedFrame !== camera.reference_frame_at;
 
   useEffect(() => {
     if (!stage.current) return;
@@ -122,7 +124,7 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, onChanged }: {
           style={{ cursor: tool ? "crosshair" : "default" }}>
           {frameOk
             // eslint-disable-next-line @next/next/no-img-element -- authenticated API image, not a static asset
-            ? <img src={frameUrl(camera.id)} alt={`View from ${camera.name}`} draggable={false} onError={() => setFrameOk(false)} />
+            ? <img src={frameUrl(camera.id, camera.reference_frame_at)} alt={`View from ${camera.name}`} draggable={false} onError={() => setFailedFrame(camera.reference_frame_at)} />
             : <div className="placeholder">No camera image yet. It appears here the first time this store’s edge device connects. You can still draw zones now.</div>}
           {heatmap && <HeatmapLayer data={heatmap} />}
           <svg>

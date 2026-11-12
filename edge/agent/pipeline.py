@@ -38,11 +38,17 @@ def run_camera(
     frames: Iterable[tuple[np.ndarray, float]],
     detector: Detector,
     fps: float,
+    frame_every: float = 300.0,
 ) -> Iterator[MetricsBatch]:
-    """Yields a batch each time a minute closes, and a final one when frames end."""
+    """Yields a batch each time a minute closes, and a final one when frames end.
+
+    A blurred still for drawing zones is sent with the first frame and then every
+    `frame_every` seconds, so the dashboard follows a camera that was moved.
+    """
     aggregator = CameraAggregator(camera)
     tracker = PersonTracker(frame_rate=fps)
     last_ts: float | None = None
+    last_still: float | None = None
     for frame, ts in frames:
         h, w = frame.shape[:2]
         if last_ts is None:
@@ -51,8 +57,9 @@ def run_camera(
         if last_ts is None:
             log.info("first detection on %s: %d people", camera.name, len(boxes))
         batch = aggregator.update(tracker.update(boxes, w, h), ts)
-        if last_ts is None:
+        if last_still is None or ts - last_still >= frame_every:
             batch.reference_frames.append(reference_frame(camera.id, frame, boxes))
+            last_still = ts
         last_ts = ts
         if not batch.is_empty():
             yield batch

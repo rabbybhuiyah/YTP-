@@ -57,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outbox", default="outbox.sqlite")
     p.add_argument("--reload-seconds", type=float, default=60.0,
                    help="how often to check the cloud for changed cameras and zones")
+    p.add_argument("--frame-seconds", type=float, default=300.0,
+                   help="how often to send a fresh still image of each camera")
     p.add_argument("--log-file", help="also write the log to this file")
     p.add_argument("--print", dest="echo", action="store_true", help="print batches to stdout")
     args = p.parse_args(argv)
@@ -105,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
                 start = time.time() - video_duration(source) if args.end_now else time.time()
                 frames = file_frames(source, args.fps, start, stop)
             detector = YoloxDetector(args.model)  # one session per camera thread
-            for batch in run_camera(camera, frames, detector, args.fps):
+            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds):
                 handle(batch)
         except Exception:
             log.exception("camera %s failed", camera.name)

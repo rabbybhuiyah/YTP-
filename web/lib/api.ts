@@ -1,6 +1,6 @@
 export type Me = { user_id: string; email: string; org_id: string; org_name: string; role: string };
 export type Store = { id: string; name: string; timezone: string };
-export type Camera = { id: string; store_id: string; name: string; has_stream_url: boolean; has_reference_frame: boolean };
+export type Camera = { id: string; store_id: string; name: string; has_stream_url: boolean; has_reference_frame: boolean; reference_frame_at: string | null };
 export type ZoneKind = "line" | "area" | "queue";
 export type Pt = [number, number];
 export type Zone = { id: string; camera_id: string; kind: ZoneKind; name: string; points: Pt[]; settings: Record<string, unknown> };
@@ -45,4 +45,6 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export const frameUrl = (cameraId: string) => `/api/cameras/${cameraId}/reference-frame`;
+// The version in the query string makes the browser fetch a new still when one arrives.
+export const frameUrl = (cameraId: string, version?: string | null) =>
+  `/api/cameras/${cameraId}/reference-frame${version ? `?v=${encodeURIComponent(version)}` : ""}`;

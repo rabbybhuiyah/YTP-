@@ -79,3 +79,19 @@ def test_passwords_are_kept_out_of_logs():
         "rtsp://admin:***@192.168.1.50:554/cam/realmonitor?channel=1"
     assert redact("webcam:0") == "webcam:0"
     assert redact("rtsp://192.168.1.50/stream") == "rtsp://192.168.1.50/stream"
+
+
+def test_still_image_is_sent_at_start_and_then_every_interval():
+    import numpy as np
+
+    from agent.pipeline import run_camera
+
+    class NoPeople:
+        def detect(self, frame):
+            return np.zeros((0, 5), dtype=np.float32)
+
+    frame = np.full((90, 160, 3), 128, dtype=np.uint8)
+    frames = ((frame, 1_700_000_000.0 + i) for i in range(0, 700, 10))  # 700 s, a frame every 10 s
+    batches = list(run_camera(CameraConfig(id="c", name="Cam"), frames, NoPeople(), fps=0.1, frame_every=300))
+    stills = [r for b in batches for r in b.reference_frames]
+    assert len(stills) == 3  # at 0 s, 300 s and 600 s

@@ -12,7 +12,7 @@ export default function CameraPage() {
   const { cameraId } = useParams<{ cameraId: string }>();
   const [hours, setHours] = useState(24);
   const me = useApi<Me>("/auth/me");
-  const camera = useApi<Camera>(`/cameras/${cameraId}`);
+  const camera = useApi<Camera>(`/cameras/${cameraId}`, 60_000); // picks up new stills
   const zones = useApi<Zone[]>(`/cameras/${cameraId}/zones`);
   const heatPath = useMemo(() => {
     if (!hours) return null;
