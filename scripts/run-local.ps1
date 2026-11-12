@@ -155,7 +155,8 @@ $env:STORE_TIMEZONE = $Timezone
 Push-Location $Api
 try { $output = & $VenvPython -m scripts.setup_local } finally { Pop-Location }
 Check "Setting up the store"
-Remove-Item Env:CAMERA_SOURCE, Env:STORE_TIMEZONE
+# An empty value already deletes an environment variable in PowerShell, so these may be gone.
+Remove-Item Env:CAMERA_SOURCE, Env:STORE_TIMEZONE -ErrorAction SilentlyContinue
 $line = $output | Where-Object { $_ -like "RV_LOCAL *" } | Select-Object -Last 1
 if (-not $line) { Fail "Setup did not return a device token. Output was: $output" }
 $info = $line.Substring(9) | ConvertFrom-Json
