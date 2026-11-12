@@ -32,8 +32,11 @@ class PersonTracker:
         tracks: list[Track] = []
         if tracked.tracker_id is None:
             return tracks
-        for (x1, _y1, x2, y2), tid in zip(tracked.xyxy, tracked.tracker_id):
+        for (x1, y1, x2, y2), tid in zip(tracked.xyxy, tracked.tracker_id):
             if tid < 0:  # not yet confirmed
                 continue
-            tracks.append(Track(id=int(tid), x=float((x1 + x2) / 2 / frame_w), y=float(y2 / frame_h)))
+            tracks.append(Track(
+                id=int(tid), x=float((x1 + x2) / 2 / frame_w), y=float(y2 / frame_h),
+                box=(float(x1 / frame_w), float(y1 / frame_h), float(x2 / frame_w), float(y2 / frame_h)),
+            ))
         return tracks

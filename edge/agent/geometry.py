@@ -13,6 +13,7 @@ class Track:
     id: int
     x: float
     y: float
+    box: tuple[float, float, float, float] | None = None  # x1, y1, x2, y2 normalised, for drawing
 
 
 def cross(o: Point, a: Point, b: Point) -> float:

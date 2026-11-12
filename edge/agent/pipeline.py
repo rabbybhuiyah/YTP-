@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 from collections.abc import Iterable, Iterator
 
 import cv2
@@ -39,6 +40,7 @@ def run_camera(
     detector: Detector,
     fps: float,
     frame_every: float = 300.0,
+    hub=None,
 ) -> Iterator[MetricsBatch]:
     """Yields a batch each time a minute closes, and a final one when frames end.
 
@@ -49,6 +51,7 @@ def run_camera(
     tracker = PersonTracker(frame_rate=fps)
     last_ts: float | None = None
     last_still: float | None = None
+    rate, last_detect = 0.0, 0.0
     for frame, ts in frames:
         h, w = frame.shape[:2]
         if last_ts is None:
@@ -56,7 +59,13 @@ def run_camera(
         boxes = detector.detect(frame)
         if last_ts is None:
             log.info("first detection on %s: %d people", camera.name, len(boxes))
-        batch = aggregator.update(tracker.update(boxes, w, h), ts)
+        tracks = tracker.update(boxes, w, h)
+        batch = aggregator.update(tracks, ts)
+        if hub is not None:
+            now = time.monotonic()
+            rate = 0.9 * rate + 0.1 * (1.0 / (now - last_detect)) if last_detect else 0.0
+            last_detect = now
+            hub.publish_detection(camera.id, camera.name, tracks, aggregator.live_state(), rate)
         if last_still is None or ts - last_still >= frame_every:
             batch.reference_frames.append(reference_frame(camera.id, frame, boxes))
             last_still = ts

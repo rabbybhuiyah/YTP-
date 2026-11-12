@@ -37,6 +37,9 @@ class CameraAggregator:
                     list(z.points), min_presence=float(z.settings.get("min_presence", 3.0))
                 )
         self._heatmap = HeatmapAccumulator()
+        self._now: dict[str, int] = {k: 0 for k in self._zones}  # latest occupancy per zone
+        self._total_in = {k: 0 for k in self._lines}  # since this camera started
+        self._total_out = {k: 0 for k in self._lines}
         self._minute: int | None = None
         self._hour: int | None = None
         self._reset_minute()
@@ -65,10 +68,13 @@ class CameraAggregator:
         for zid, counter in self._lines.items():
             i, o = counter.update(tracks, ts)
             self._in[zid] += i
+            self._total_in[zid] += i
+            self._total_out[zid] += o
             self._out[zid] += o
         for zid, zone in self._zones.items():
             count, ended = zone.update(tracks, ts)
             self._occ_sum[zid] += count
+            self._now[zid] = count
             self._occ_peak[zid] = max(self._occ_peak[zid], count)
             self._dwell.extend(
                 DwellSample(zone_id=zid, ended_at=_dt(ts), seconds=round(s, 2)) for s in ended
@@ -76,6 +82,18 @@ class CameraAggregator:
         self._heatmap.update(tracks)
         self._frames += 1
         return batch
+
+    def live_state(self) -> dict:
+        """What is happening right now, for the live view (not sent to the cloud)."""
+        zones = {}
+        for z in self.camera.zones:
+            if z.id in self._lines:
+                zones[z.id] = {"kind": z.kind, "name": z.name, "in_minute": self._in[z.id],
+                               "out_minute": self._out[z.id], "in_total": self._total_in[z.id],
+                               "out_total": self._total_out[z.id]}
+            elif z.id in self._zones:
+                zones[z.id] = {"kind": z.kind, "name": z.name, "now": self._now[z.id]}
+        return {"zones": zones}
 
     def flush(self, ts: float) -> MetricsBatch:
         """Close everything that is open; call at end of stream or shutdown."""

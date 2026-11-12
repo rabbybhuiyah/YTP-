@@ -67,7 +67,7 @@ $nodeVersion = (Quiet { node --version }) -replace "^v", ""
 if (-not $nodeVersion -or [version]$nodeVersion -lt [version]"20.9.0") {
     Fail "Node.js $nodeVersion is too old; version 20.9 or newer is needed. Get the LTS version from https://nodejs.org/"
 }
-foreach ($port in 8000, 3000) {
+foreach ($port in 8000, 3000, 8001) {
     if (PortInUse $port) { Fail "Port $port is already in use. Close the program using it (or a previous run of this script) and try again." }
 }
 New-Item -ItemType Directory -Force $Data, $Logs | Out-Null
@@ -196,6 +196,7 @@ try {
     Write-Host "Dashboard:  http://localhost:3000"
     Write-Host "Sign in:    $($info.email)  /  $($info.password)"
     Write-Host "Counts appear about a minute after someone walks through the camera's view."
+    Write-Host "Live video and live counts: open Cameras > Camera 1 (Live) or Overview on this PC."
     Write-Host "Draw your own zones under Cameras > Camera 1; the agent picks them up within a minute."
     Write-Host "Press Ctrl+C to stop everything."
     Write-Host ""
@@ -205,7 +206,7 @@ try {
     # Errors set to "continue" so that output from the agent can never stop this script.
     $ErrorActionPreference = "Continue"
     try {
-        & $VenvPython -m agent.main --api "http://127.0.0.1:8000" --token $info.token `
+        & $VenvPython -m agent.main --api "http://127.0.0.1:8000" --token $info.token --fps 10 `
             --outbox (Join-Path $Data "outbox.sqlite") --log-file $agentLog
         $agentExit = $LASTEXITCODE
     } finally {

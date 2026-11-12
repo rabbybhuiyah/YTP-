@@ -40,6 +40,15 @@ under the camera's page; the agent follows changes within a minute. Ctrl+C stops
 everything. Add `-Reconfigure` to the last command to change the camera. Logs are in
 `data\logs`.
 
+**Live view.** While the agent runs, the camera page plays the camera live (well under
+a second behind) with a box and ID on each detected person, and Overview shows live
+counts that update several times a second. Both come straight from the agent on
+`http://localhost:8001`, which only this PC can reach, so they work in a browser on the
+same PC as the agent. The live video is not blurred; put up signage where your local
+rules require it. The minute-by-minute charts and history work as before. How often
+people are detected depends on the PC's processor (the script asks for up to 10 times
+a second).
+
 **Scene description with Google Cloud Vision (optional).** The camera page can show
 what Google's Vision API sees in a camera's still image (labels such as "Shelf" or
 "Box", and boxes around objects). It is off until you switch it on per camera, analyses

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, frameUrl, type Camera, type Heatmap, type Pt, type VisionObject, type Zone, type ZoneKind } from "@/lib/api";
 import { HeatmapLayer } from "./HeatmapLayer";
+import type { LiveZone } from "@/lib/live";
 
 const KIND: Record<ZoneKind, { label: string; colour: string; help: string }> = {
   line: { label: "Counting line", colour: "var(--zone-line)", help: "Click two points across a doorway. The arrow shows which way counts as “in”." },
@@ -10,8 +11,9 @@ const KIND: Record<ZoneKind, { label: string; colour: string; help: string }> = 
 };
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
-export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], onChanged }: {
-  camera: Camera; zones: Zone[]; canEdit: boolean; heatmap: Heatmap | null; objects?: VisionObject[]; onChanged: () => void;
+export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], liveSrc = null, liveZones, onLiveError, onChanged }: {
+  camera: Camera; zones: Zone[]; canEdit: boolean; heatmap: Heatmap | null; objects?: VisionObject[];
+  liveSrc?: string | null; liveZones?: Record<string, LiveZone>; onLiveError?: () => void; onChanged: () => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 450 });
@@ -122,7 +124,10 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], onCh
       <div className="card" style={{ padding: 10 }}>
         <div className="stage" ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
           style={{ cursor: tool ? "crosshair" : "default" }}>
-          {frameOk
+          {liveSrc
+            // eslint-disable-next-line @next/next/no-img-element -- MJPEG stream from the local agent
+            ? <img src={liveSrc} alt={`Live view from ${camera.name}`} draggable={false} onError={onLiveError} />
+            : frameOk
             // eslint-disable-next-line @next/next/no-img-element -- authenticated API image, not a static asset
             ? <img src={frameUrl(camera.id, camera.reference_frame_at)} alt={`View from ${camera.name}`} draggable={false} onError={() => setFailedFrame(camera.reference_frame_at)} />
             : <div className="placeholder">No camera image yet. It appears here the first time this store’s edge device connects. You can still draw zones now.</div>}
@@ -149,7 +154,8 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], onCh
               {local.map((z) => (
                 <li key={z.id}>
                   <span><span className="swatch" style={{ background: KIND[z.kind].colour }} />{z.name}
-                    <span className="small muted"> · {KIND[z.kind].label.toLowerCase()}</span></span>
+                    <span className="small muted"> · {KIND[z.kind].label.toLowerCase()}</span>
+                    {liveZones?.[z.id] && <LiveBadge zone={liveZones[z.id]} />}</span>
                   {canEdit && (
                     <span className="row" style={{ gap: 8 }}>
                       {z.kind === "line" && <button className="link small" onClick={() => patch(z, [z.points[1], z.points[0]])}>Flip</button>}
@@ -196,4 +202,11 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], onCh
       </div>
     </div>
   );
+}
+
+function LiveBadge({ zone }: { zone: LiveZone }) {
+  const text = zone.kind === "line"
+    ? `${zone.in_total} in · ${zone.out_total} out`
+    : `${zone.now} ${zone.kind === "queue" ? "waiting" : "here"} now`;
+  return <span className="live-badge num" title="Live, since the agent started">{text}</span>;
 }

@@ -23,6 +23,7 @@ from pathlib import Path
 from .buffer import Outbox
 from .contract import CameraConfig, EdgeConfig, MetricsBatch
 from .detector import YoloxDetector
+from .live import LiveHub, LiveServer
 from .pipeline import run_camera
 from .sources import file_frames, is_live, live_frames, video_duration
 from .supervisor import Supervisor
@@ -59,6 +60,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="how often to check the cloud for changed cameras and zones")
     p.add_argument("--frame-seconds", type=float, default=300.0,
                    help="how often to send a fresh still image of each camera")
+    p.add_argument("--live-port", type=int, default=8001,
+                   help="port for the live video and counts on this computer (0 turns it off)")
+    p.add_argument("--live-origins", default="http://localhost:3000,http://127.0.0.1:3000",
+                   help="dashboard addresses allowed to read the live counts, comma separated")
+    p.add_argument("--live-fps", type=float, default=15.0, help="maximum frame rate of the live video")
+    p.add_argument("--realtime-files", action="store_true",
+                   help="play recorded files at their own speed (for demos of the live view)")
     p.add_argument("--log-file", help="also write the log to this file")
     p.add_argument("--print", dest="echo", action="store_true", help="print batches to stdout")
     args = p.parse_args(argv)
@@ -84,6 +92,14 @@ def main(argv: list[str] | None = None) -> int:
         p.error("give --config, or --api and --token")
 
     overrides = dict(v.split("=", 1) for v in args.video)
+    hub = LiveHub() if args.live_port else None
+    live_server = None
+    if hub is not None:
+        try:
+            live_server = LiveServer(hub, args.live_port, [o.strip() for o in args.live_origins.split(",") if o.strip()],
+                                     max_fps=args.live_fps).start()
+        except OSError as exc:
+            log.warning("live view off: port %d unavailable (%s)", args.live_port, exc)
     outbox = Outbox(args.outbox) if uplink else None
     lock = threading.Lock()
 
@@ -101,17 +117,21 @@ def main(argv: list[str] | None = None) -> int:
             log.warning("camera %s has no source, skipping", camera.name)
             return
         try:
+            on_frame = (lambda f: hub.publish_frame(camera.id, f)) if hub is not None else None
             if is_live(source):
-                frames = live_frames(source, args.fps, stop)
+                frames = live_frames(source, args.fps, stop, on_frame=on_frame)
             else:
                 start = time.time() - video_duration(source) if args.end_now else time.time()
-                frames = file_frames(source, args.fps, start, stop)
+                frames = file_frames(source, args.fps, start, stop, on_frame=on_frame, realtime=args.realtime_files)
             detector = YoloxDetector(args.model)  # one session per camera thread
-            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds):
+            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds, hub=hub):
                 handle(batch)
         except Exception:
             log.exception("camera %s failed", camera.name)
             return
+        finally:
+            if hub is not None:
+                hub.forget(camera.id)
         log.info("camera %s finished", camera.name)
 
     # Connected with no local overrides: run until interrupted and follow
@@ -132,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         log.info("stopping")
     supervisor.stop()
+    if live_server is not None:
+        live_server.stop()
     if outbox is not None and uplink is not None:
         uplink.drain(outbox, max_attempts=3)
         if outbox.pending():

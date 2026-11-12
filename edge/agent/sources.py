@@ -69,7 +69,8 @@ def _stopped(stop: threading.Event | None) -> bool:
 
 
 def file_frames(
-    path: str, target_fps: float, start_ts: float, stop: threading.Event | None = None
+    path: str, target_fps: float, start_ts: float, stop: threading.Event | None = None,
+    on_frame=None, realtime: bool = False,
 ) -> Iterator[tuple[np.ndarray, float]]:
     """Yields (frame, timestamp) at roughly `target_fps`, timestamps from video time."""
     cap = cv2.VideoCapture(path)
@@ -78,6 +79,7 @@ def file_frames(
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     step = max(1, round(fps / target_fps))
     index = 0
+    started = time.time()
     try:
         while not _stopped(stop):
             ok = cap.grab()
@@ -86,46 +88,93 @@ def file_frames(
             if index % step == 0:
                 ok, frame = cap.retrieve()
                 if ok:
+                    if on_frame is not None:
+                        on_frame(frame)
+                    if realtime:  # play at the video's own speed, for a live-looking demo
+                        due = started + index / fps
+                        if due > time.time():
+                            time.sleep(due - time.time())
                     yield frame, start_ts + index / fps
             index += 1
     finally:
         cap.release()
 
 
-def live_frames(
-    source: str, target_fps: float, stop: threading.Event | None = None, reconnect_delay: float = 5.0
-) -> Iterator[tuple[np.ndarray, float]]:
-    """Yields (frame, wall-clock timestamp) from a stream or webcam, reconnecting until stopped."""
-    interval = 1.0 / target_fps
+class LatestFrameReader:
+    """Reads a live source on its own thread and keeps only the newest frame.
 
-    def wait(seconds: float) -> None:
-        if stop is not None:
-            stop.wait(seconds)
-        else:
-            time.sleep(seconds)
+    Reading in the consumer's loop lets frames queue up in the decoder while
+    the detector is busy, so analysis drifts behind real time. Here the reader
+    keeps up with the camera, and the consumer always gets the newest frame.
+    """
 
-    while not _stopped(stop):
-        log.info("opening %s (opencv %s)", redact(source), cv2.__version__)
-        cap = open_capture(source)
-        if not cap.isOpened():
-            log.warning("cannot open %s, retrying in %.0fs", redact(source), reconnect_delay)
-            cap.release()
-            wait(reconnect_delay)
-            continue
-        log.info("reading from %s", redact(source))
+    def __init__(self, source: str, stop: threading.Event, on_frame=None,
+                 reconnect_delay: float = 5.0, opener=None):
+        self._source = source
+        self._stop = stop
+        self._on_frame = on_frame  # called with every frame, e.g. for the live view
+        self._reconnect_delay = reconnect_delay
+        self._opener = opener or open_capture
+        self._cond = threading.Condition()
+        self._frame: np.ndarray | None = None
+        self._ts = 0.0
+        self._seq = 0
+        self.dropped = 0
+        self._seq_taken = 0
+        self._thread = threading.Thread(target=self._run, daemon=True, name=f"reader-{redact(source)}")
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            log.info("opening %s (opencv %s)", redact(self._source), cv2.__version__)
+            cap = self._opener(self._source)
+            if not cap.isOpened():
+                log.warning("cannot open %s, retrying in %.0fs", redact(self._source), self._reconnect_delay)
+                cap.release()
+                self._stop.wait(self._reconnect_delay)
+                continue
+            log.info("reading from %s", redact(self._source))
+            try:
+                while not self._stop.is_set():
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        log.warning("%s stopped sending frames, reconnecting", redact(self._source))
+                        break
+                    with self._cond:
+                        if self._frame is not None and self._seq_taken < self._seq:
+                            self.dropped += 1
+                        self._frame, self._ts, self._seq = frame, time.time(), self._seq + 1
+                        self._cond.notify_all()
+                    if self._on_frame is not None:
+                        self._on_frame(frame)
+            finally:
+                cap.release()
+            if not self._stop.is_set():
+                self._stop.wait(self._reconnect_delay)
+        with self._cond:
+            self._cond.notify_all()
+
+    def frames(self, target_fps: float) -> Iterator[tuple[np.ndarray, float]]:
+        """Yields the newest frame, at most `target_fps` times a second (0 = as fast as possible)."""
+        interval = 1.0 / target_fps if target_fps > 0 else 0.0
         last = 0.0
-        try:
-            while not _stopped(stop):
-                if not cap.grab():
-                    log.warning("%s stopped sending frames, reconnecting", redact(source))
-                    break
-                now = time.time()
-                if now - last >= interval:
-                    ok, frame = cap.retrieve()
-                    if ok:
-                        last = now
-                        yield frame, now
-        finally:
-            cap.release()
-        if not _stopped(stop):
-            wait(reconnect_delay)
+        while not self._stop.is_set():
+            wait = interval - (time.time() - last)
+            if wait > 0:
+                self._stop.wait(wait)
+            with self._cond:
+                self._cond.wait_for(lambda: self._seq > self._seq_taken or self._stop.is_set(), timeout=1.0)
+                if self._stop.is_set() or self._seq <= self._seq_taken:
+                    continue
+                frame, ts, self._seq_taken = self._frame, self._ts, self._seq
+            last = time.time()
+            yield frame, ts
+
+
+def live_frames(
+    source: str, target_fps: float, stop: threading.Event | None = None, on_frame=None,
+) -> Iterator[tuple[np.ndarray, float]]:
+    """Yields (frame, wall-clock timestamp) from a stream or webcam until stopped,
+    always the newest frame available."""
+    reader = LatestFrameReader(source, stop or threading.Event(), on_frame=on_frame)
+    yield from reader.frames(target_fps)
