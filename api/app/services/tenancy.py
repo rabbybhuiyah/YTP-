@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Camera, Device, Membership, Store, User, UserSession, Zone
+from ..models import Bird, Camera, Device, Membership, Store, User, UserSession, Zone
 from ..security import token_hash
 
 SESSION_COOKIE = "rv_session"
@@ -115,3 +115,15 @@ def device_for(db: Session, ctx: Ctx, device_id: str) -> Device:
     if device is None:
         raise _not_found()
     return device
+
+
+def bird_for(db: Session, ctx: Ctx, bird_id: str) -> Bird:
+    bird = db.scalar(
+        select(Bird)
+        .join(Camera, Camera.id == Bird.camera_id)
+        .join(Store, Store.id == Camera.store_id)
+        .where(Bird.id == bird_id, Store.org_id == ctx.org_id)
+    )
+    if bird is None:
+        raise _not_found()
+    return bird

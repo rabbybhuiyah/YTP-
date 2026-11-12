@@ -13,8 +13,12 @@ log = logging.getLogger("detector")
 
 class Detector(Protocol):
     def detect(self, frame: np.ndarray) -> np.ndarray:
-        """Returns an (N, 5) array of person boxes: x1, y1, x2, y2, score (pixels)."""
+        """Returns an (N, 6) array: x1, y1, x2, y2 (pixels), score, COCO class id."""
         ...
+
+
+# COCO class ids used by the agent
+PERSON, BIRD, CAT, DOG = 0, 14, 15, 16
 
 
 class YoloxDetector:
@@ -24,9 +28,8 @@ class YoloxDetector:
     letterboxed BGR image with raw 0..255 values and return undecoded outputs.
     """
 
-    PERSON_CLASS = 0
-
-    def __init__(self, model_path: str, score_threshold: float = 0.25, nms_threshold: float = 0.45):
+    def __init__(self, model_path: str, score_threshold: float = 0.25, nms_threshold: float = 0.45,
+                 classes: tuple[int, ...] = (PERSON,)):
         import onnxruntime as ort
 
         providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider")
@@ -39,6 +42,7 @@ class YoloxDetector:
         self._size = (int(inp.shape[2]), int(inp.shape[3]))  # h, w
         self.score_threshold = score_threshold
         self.nms_threshold = nms_threshold
+        self.classes = np.asarray(classes, dtype=int)
         self._grids, self._strides = self._make_grids(self._size)
 
     @staticmethod
@@ -63,17 +67,22 @@ class YoloxDetector:
         blob = padded.transpose(2, 0, 1)[None].astype(np.float32)
 
         out = self._session.run(None, {self._input_name: blob})[0][0]
-        scores = out[:, 4] * out[:, 5 + self.PERSON_CLASS]
+        class_scores = out[:, 4:5] * out[:, 5 + self.classes]  # objectness x class probability
+        best = class_scores.argmax(axis=1)
+        scores = class_scores[np.arange(len(out)), best]
         keep = scores > self.score_threshold
         if not keep.any():
-            return np.zeros((0, 5), dtype=np.float32)
-        out, scores = out[keep], scores[keep]
+            return np.zeros((0, 6), dtype=np.float32)
+        out, scores, cls = out[keep], scores[keep], self.classes[best[keep]]
         grids, strides = self._grids[keep], self._strides[keep]
         centers = (out[:, :2] + grids) * strides
         sizes = np.exp(out[:, 2:4]) * strides
         boxes = np.concatenate((centers - sizes / 2, centers + sizes / 2), axis=1) / ratio
 
-        xywh = np.concatenate((boxes[:, :2], boxes[:, 2:] - boxes[:, :2]), axis=1)
+        # Non-maximum suppression per class: shift each class far apart so boxes of
+        # different classes never suppress each other.
+        shifted = boxes + (cls[:, None] * 10_000.0)
+        xywh = np.concatenate((shifted[:, :2], shifted[:, 2:] - shifted[:, :2]), axis=1)
         idx = cv2.dnn.NMSBoxes(xywh.tolist(), scores.tolist(), self.score_threshold, self.nms_threshold)
         idx = np.asarray(idx, dtype=int).reshape(-1)
-        return np.concatenate((boxes[idx], scores[idx, None]), axis=1).astype(np.float32)
+        return np.concatenate((boxes[idx], scores[idx, None], cls[idx, None]), axis=1).astype(np.float32)

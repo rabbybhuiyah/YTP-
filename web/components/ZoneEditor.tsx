@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, frameUrl, type Camera, type Heatmap, type Pt, type VisionObject, type Zone, type ZoneKind } from "@/lib/api";
 import { HeatmapLayer } from "./HeatmapLayer";
-import type { LiveZone } from "@/lib/live";
+import type { LiveTrack, LiveZone } from "@/lib/live";
 
 const KIND: Record<ZoneKind, { label: string; colour: string; help: string }> = {
   line: { label: "Counting line", colour: "var(--zone-line)", help: "Click two points across a doorway. The arrow shows which way counts as “in”." },
@@ -11,9 +11,13 @@ const KIND: Record<ZoneKind, { label: string; colour: string; help: string }> = 
 };
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
-export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], liveSrc = null, liveZones, onLiveError, onChanged }: {
+export function ZoneEditor({
+  camera, zones, canEdit, heatmap, objects = [], liveSrc = null, liveZones, onLiveError, onChanged,
+  kinds = ["line", "area", "queue"], areaHelp, liveTracks, pickedTrack = null, onPickTrack,
+}: {
   camera: Camera; zones: Zone[]; canEdit: boolean; heatmap: Heatmap | null; objects?: VisionObject[];
   liveSrc?: string | null; liveZones?: Record<string, LiveZone>; onLiveError?: () => void; onChanged: () => void;
+  kinds?: ZoneKind[]; areaHelp?: string; liveTracks?: LiveTrack[]; pickedTrack?: number | null; onPickTrack?: (t: LiveTrack) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 450 });
@@ -142,6 +146,20 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], live
             {local.map((z) => shape(z.kind, z.points, z.id, z.name, z.id))}
             {tool && shape(tool, draft, "draft")}
           </svg>
+          {liveSrc && liveTracks && onPickTrack && !tool && liveTracks.map((t) => (
+            <button
+              key={t.id}
+              className={`track-pick${pickedTrack === t.id ? " on" : ""}`}
+              style={{
+                left: `${t.box[0] * 100}%`, top: `${t.box[1] * 100}%`,
+                width: `${(t.box[2] - t.box[0]) * 100}%`, height: `${(t.box[3] - t.box[1]) * 100}%`,
+              }}
+              title={t.name ? `${t.name}: click to update or rename` : "Click to name this bird"}
+              aria-label={t.name ? `Bird ${t.name}` : `Unnamed bird ${t.id}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onPickTrack(t)}
+            />
+          ))}
         </div>
       </div>
 
@@ -169,7 +187,7 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], live
               <>
                 <label>Add a zone</label>
                 <div className="row">
-                  {(Object.keys(KIND) as ZoneKind[]).map((k) => (
+                  {kinds.map((k) => (
                     <button key={k} onClick={() => { setTool(k); setDraft([]); }}>
                       <span className="swatch" style={{ background: KIND[k].colour }} />{KIND[k].label}
                     </button>
@@ -183,7 +201,7 @@ export function ZoneEditor({ camera, zones, canEdit, heatmap, objects = [], live
         {tool && (
           <>
             <h2>New {KIND[tool].label.toLowerCase()}</h2>
-            <p className="small muted" style={{ margin: "6px 0 12px" }}>{KIND[tool].help}</p>
+            <p className="small muted" style={{ margin: "6px 0 12px" }}>{tool === "area" && areaHelp ? areaHelp : KIND[tool].help}</p>
             <div className="field">
               <label htmlFor="zone-name">Name</label>
               <input id="zone-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={tool === "line" ? "Main entrance" : tool === "queue" ? "Checkout" : "Promo display"} />

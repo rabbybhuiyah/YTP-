@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .buffer import Outbox
 from .contract import CameraConfig, EdgeConfig, MetricsBatch
-from .detector import YoloxDetector
+from .detector import BIRD, CAT, DOG, PERSON, YoloxDetector
 from .live import LiveHub, LiveServer
 from .pipeline import run_camera
 from .sources import file_frames, is_live, live_frames, video_duration
@@ -123,7 +123,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 start = time.time() - video_duration(source) if args.end_now else time.time()
                 frames = file_frames(source, args.fps, start, stop, on_frame=on_frame, realtime=args.realtime_files)
-            detector = YoloxDetector(args.model)  # one session per camera thread
+            # one session per camera thread; bird cameras also look for cats, dogs and people
+            classes = (BIRD, CAT, DOG, PERSON) if camera.subject == "birds" else (PERSON,)
+            detector = YoloxDetector(args.model, classes=classes)
             for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds, hub=hub):
                 handle(batch)
         except Exception:

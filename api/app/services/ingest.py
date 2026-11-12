@@ -11,7 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from ..db import IS_SQLITE
-from ..models import Camera, Device, DwellSample, Heatmap, IngestedBatch, MetricBucket, Zone, new_id
+from ..models import Bird, BirdMinute, Camera, Device, DwellSample, Heatmap, IngestedBatch, MetricBucket, Zone, new_id
 from ..schemas.edge import HEATMAP_COLS, HEATMAP_ROWS, IngestResult, MetricsBatch
 
 MAX_FRAME_BYTES = 2_000_000
@@ -95,6 +95,32 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> tuple[list[
         db.execute(stmt.on_conflict_do_update(index_elements=["camera_id", "hour_start"], set_={"grid": stmt.excluded.grid}))
         heatmaps += 1
 
+    bird_camera = dict(
+        db.execute(
+            select(Bird.id, Bird.camera_id).join(Camera, Camera.id == Bird.camera_id)
+            .where(Camera.store_id == device.store_id)
+        ).all()
+    )
+    bird_rows = {}
+    for m in batch.bird_minutes:
+        cam = bird_camera.get(m.bird_id)
+        if cam is None:  # bird deleted, or not in this device's store
+            skipped += 1
+            continue
+        zones = {k: v for k, v in m.zones.items() if zone_camera.get(k) == cam}
+        bird_rows[(m.bird_id, m.minute_start)] = dict(
+            id=new_id(), bird_id=m.bird_id, camera_id=cam, minute_start=m.minute_start,
+            seen_s=m.seen_s, active_s=m.active_s, rest_s=m.rest_s, distance=m.distance,
+            bursts=m.bursts, chases=m.chases, chased=m.chased, zones=zones,
+        )
+    for chunk in _chunks(list(bird_rows.values())):
+        stmt = insert(BirdMinute).values(chunk)
+        db.execute(stmt.on_conflict_do_update(
+            index_elements=["bird_id", "minute_start"],
+            set_={k: getattr(stmt.excluded, k) for k in
+                  ("seen_s", "active_s", "rest_s", "distance", "bursts", "chases", "chased", "zones")},
+        ))
+
     now = datetime.now(timezone.utc)
     new_stills: list[str] = []
     for f in batch.reference_frames:
@@ -115,5 +141,5 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> tuple[list[
     db.commit()
     return new_stills, IngestResult(
         duplicate=not first_time, buckets=len(rows), dwell_samples=dwell,
-        heatmaps=heatmaps, skipped=skipped,
+        heatmaps=heatmaps, bird_minutes=len(bird_rows), skipped=skipped,
     )

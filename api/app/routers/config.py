@@ -18,7 +18,7 @@ def _camera_out(c: Camera) -> CameraOut:
     return CameraOut(
         id=c.id, store_id=c.store_id, name=c.name,
         has_stream_url=bool(c.rtsp_url_encrypted), has_reference_frame=c.reference_frame_at is not None,
-        reference_frame_at=c.reference_frame_at,
+        reference_frame_at=c.reference_frame_at, subject=c.subject,
     )
 
 
@@ -71,6 +71,7 @@ def create_camera(store_id: str, body: CameraIn, ctx: Ctx = Depends(require_writ
     camera = Camera(
         store_id=store.id, name=body.name,
         rtsp_url_encrypted=encrypt(body.rtsp_url) if body.rtsp_url else None,
+        subject=body.subject or "people",
     )
     db.add(camera)
     db.commit()
@@ -86,6 +87,8 @@ def get_camera(camera_id: str, ctx: Ctx = Depends(get_ctx), db: Session = Depend
 def update_camera(camera_id: str, body: CameraIn, ctx: Ctx = Depends(require_writer), db: Session = Depends(get_db)):
     camera = camera_for(db, ctx, camera_id)
     camera.name = body.name
+    if body.subject is not None:
+        camera.subject = body.subject
     if body.rtsp_url is not None:  # omit to keep the stored URL, "" to clear it
         camera.rtsp_url_encrypted = encrypt(body.rtsp_url) if body.rtsp_url else None
     db.commit()

@@ -26,6 +26,11 @@ ROUTES = [
     ("get", "/cameras/{camera}/vision", None),
     ("put", "/cameras/{camera}/vision", {"enabled": True}),
     ("post", "/cameras/{camera}/vision/analyse", None),
+    ("get", "/cameras/{camera}/birds", None),
+    ("post", "/cameras/{camera}/birds", {"name": "Spy", "profile": [1.0] + [0.0] * 38}),
+    ("get", "/cameras/{camera}/birds/report", None),
+    ("patch", "/birds/{bird}", {"name": "Hijacked"}),
+    ("delete", "/birds/{bird}", None),
     ("patch", "/zones/{zone}", ZONE),
     ("delete", "/zones/{zone}", None),
     ("delete", "/devices/{device}", None),
@@ -34,8 +39,10 @@ ROUTES = [
 
 @pytest.mark.parametrize("method,path,body", ROUTES, ids=[f"{m} {p}" for m, p, _ in ROUTES])
 def test_other_org_gets_404(acme, rival, method, path, body):
+    bird = acme.client.post(f"/cameras/{acme.camera['id']}/birds",
+                            json={"name": "Mango", "profile": [1.0] + [0.0] * 38}).json()
     url = path.format(store=acme.store["id"], camera=acme.camera["id"],
-                      zone=acme.line["id"], device=acme.device["id"])
+                      zone=acme.line["id"], device=acme.device["id"], bird=bird["id"])
     r = rival.client.request(method, url, json=body)
     assert r.status_code == 404, f"{method} {url} -> {r.status_code}"
     # and the owner's own call still works, so the 404 is about tenancy, not a bad route
@@ -53,7 +60,7 @@ def test_route_table_covers_every_tenant_route():
     }
     covered = {
         (m, p.split("?")[0].replace("{store}", "{store_id}").replace("{camera}", "{camera_id}")
-            .replace("{zone}", "{zone_id}").replace("{device}", "{device_id}"))
+            .replace("{zone}", "{zone_id}").replace("{device}", "{device_id}").replace("{bird}", "{bird_id}"))
         for m, p, _ in ROUTES
     }
     assert scoped - covered == set()

@@ -25,11 +25,19 @@ class ZoneConfig(BaseModel):
     settings: dict = Field(default_factory=dict)
 
 
+class BirdProfile(BaseModel):
+    id: str
+    name: str
+    profile: list[float] = Field(default_factory=list)  # colour histogram, see agent/birds.py
+
+
 class CameraConfig(BaseModel):
     id: str
     name: str
     source: str | None = None
+    subject: Literal["people", "birds"] = "people"
     zones: list[ZoneConfig] = Field(default_factory=list)
+    birds: list[BirdProfile] = Field(default_factory=list)
 
 
 class EdgeConfig(BaseModel):
@@ -63,6 +71,20 @@ class ReferenceFrame(BaseModel):
     jpeg_base64: str
 
 
+class BirdMinute(BaseModel):
+    bird_id: str
+    camera_id: str
+    minute_start: datetime
+    seen_s: float
+    active_s: float
+    rest_s: float
+    distance: float  # body lengths
+    bursts: int
+    chases: int
+    chased: int
+    zones: dict[str, float] = Field(default_factory=dict)  # zone id -> seconds
+
+
 class MetricsBatch(BaseModel):
     # Lets the cloud recognise a retried upload and not apply it twice.
     batch_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -70,6 +92,7 @@ class MetricsBatch(BaseModel):
     dwell_samples: list[DwellSample] = Field(default_factory=list)
     heatmaps: list[Heatmap] = Field(default_factory=list)
     reference_frames: list[ReferenceFrame] = Field(default_factory=list)
+    bird_minutes: list[BirdMinute] = Field(default_factory=list)
 
     def is_empty(self) -> bool:
-        return not (self.buckets or self.dwell_samples or self.heatmaps or self.reference_frames)
+        return not (self.buckets or self.dwell_samples or self.heatmaps or self.reference_frames or self.bird_minutes)

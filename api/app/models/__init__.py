@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, ForeignKey, Index, LargeBinary, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import Mapped, mapped_column
@@ -111,6 +111,8 @@ class Camera(Base):
     rtsp_url_encrypted: Mapped[str | None] = mapped_column(String(2000))
     reference_frame: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     reference_frame_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # What the camera watches: "people" (counting, queues) or "birds" (per-bird behaviour)
+    subject: Mapped[str] = mapped_column(String(10), default="people", server_default="people")
     created_at: Mapped[datetime] = created()
 
 
@@ -187,3 +189,31 @@ class VisionResult(Base):
     labels: Mapped[list] = mapped_column(Json, default=list)   # [{"name", "score"}]
     objects: Mapped[list] = mapped_column(Json, default=list)  # [{"name", "score", "box": [x1, y1, x2, y2]}]
     error: Mapped[str | None] = mapped_column(String(500))
+
+
+class Bird(Base):
+    """A bird the owner named; recognised by its colour profile."""
+
+    __tablename__ = "birds"
+    id: Mapped[str] = pk()
+    camera_id: Mapped[str] = fk("cameras.id")
+    name: Mapped[str] = mapped_column(String(100))
+    profile: Mapped[list] = mapped_column(Json)  # colour histogram from the agent
+    created_at: Mapped[datetime] = created()
+
+
+class BirdMinute(Base):
+    __tablename__ = "bird_minutes"
+    __table_args__ = (UniqueConstraint("bird_id", "minute_start", name="uq_bird_minute"),)
+    id: Mapped[str] = pk()
+    bird_id: Mapped[str] = fk("birds.id")
+    camera_id: Mapped[str] = fk("cameras.id")
+    minute_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    seen_s: Mapped[float] = mapped_column(Float)
+    active_s: Mapped[float] = mapped_column(Float)
+    rest_s: Mapped[float] = mapped_column(Float)
+    distance: Mapped[float] = mapped_column(Float)  # body lengths
+    bursts: Mapped[int] = mapped_column(Integer)
+    chases: Mapped[int] = mapped_column(Integer)
+    chased: Mapped[int] = mapped_column(Integer)
+    zones: Mapped[dict] = mapped_column(Json, default=dict)  # zone id -> seconds

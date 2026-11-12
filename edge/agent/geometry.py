@@ -14,6 +14,7 @@ class Track:
     x: float
     y: float
     box: tuple[float, float, float, float] | None = None  # x1, y1, x2, y2 normalised, for drawing
+    label: str | None = None  # shown in the live view, e.g. a bird's name
 
 
 def cross(o: Point, a: Point, b: Point) -> float:

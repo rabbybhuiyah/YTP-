@@ -40,6 +40,17 @@ under the camera's page; the agent follows changes within a minute. Ctrl+C stops
 everything. Add `-Reconfigure` to the last command to change the camera. Logs are in
 `data\logs`.
 
+**Watching birds.** On a camera's page, switch **People / Birds** to **Birds**. The camera
+then looks for birds (and for cats, dogs and people near the cage) instead of counting
+people. Turn on **Live** and click each bird on the video to name it; it is recognised
+by its colours from then on, so birds that look different from each other work best,
+in a cage that is lit. Draw areas such as Perch, Food, Water and Floor. For each bird the
+page shows the time it is active or resting, bursts of darting or flapping, chases of
+other birds, where it spends its time and its activity by hour, and ranks the **most
+naughty** and the **calmest** bird for today, 7 or 30 days. A bird needs to be seen for
+10 minutes in the period to be ranked. Thresholds are set for small cage birds such as
+budgies, lovebirds and finches.
+
 **Live view.** While the agent runs, the camera page plays the camera live (well under
 a second behind) with a box and ID on each detected person, and Overview shows live
 counts that update several times a second. Both come straight from the agent on

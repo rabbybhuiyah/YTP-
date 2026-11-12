@@ -6,8 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Camera, Device, Store, Zone
-from ..schemas.edge import CameraConfig, EdgeConfig, IngestResult, MetricsBatch, ZoneConfig
+from ..models import Bird, Camera, Device, Store, Zone
+from ..schemas.edge import BirdProfile, CameraConfig, EdgeConfig, IngestResult, MetricsBatch, ZoneConfig
 from ..security import decrypt
 from ..services.ingest import apply_batch
 from ..services.vision import analyse_if_due
@@ -23,6 +23,7 @@ def config(device: Device = Depends(get_device), db: Session = Depends(get_db)):
     zones = db.scalars(
         select(Zone).where(Zone.camera_id.in_([c.id for c in cameras])).order_by(Zone.created_at)
     ).all()
+    birds = db.scalars(select(Bird).where(Bird.camera_id.in_([c.id for c in cameras])).order_by(Bird.created_at)).all()
     device.last_seen_at = datetime.now(timezone.utc)
     db.commit()
     return EdgeConfig(
@@ -32,6 +33,8 @@ def config(device: Device = Depends(get_device), db: Session = Depends(get_db)):
             CameraConfig(
                 id=c.id, name=c.name,
                 source=decrypt(c.rtsp_url_encrypted) if c.rtsp_url_encrypted else None,
+                subject=c.subject,
+                birds=[BirdProfile(id=b.id, name=b.name, profile=b.profile) for b in birds if b.camera_id == c.id],
                 zones=[
                     ZoneConfig(id=z.id, kind=z.kind, name=z.name, points=z.points, settings=z.settings)
                     for z in zones if z.camera_id == c.id

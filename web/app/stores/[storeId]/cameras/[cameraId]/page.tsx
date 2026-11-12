@@ -1,17 +1,19 @@
 "use client";
 import { useParams } from "next/navigation";
+import { BirdsPanel } from "@/components/BirdsPanel";
 import { useMemo, useState } from "react";
 import { Shell } from "@/components/Shell";
 import { VisionPanel } from "@/components/VisionPanel";
 import { ZoneEditor } from "@/components/ZoneEditor";
-import type { Camera, Heatmap, Me, Vision, Zone } from "@/lib/api";
-import { liveVideoUrl, useLive } from "@/lib/live";
+import { api, type Camera, type Heatmap, type Me, type Store, type Vision, type Zone } from "@/lib/api";
+import { type LiveTrack, liveVideoUrl, useLive } from "@/lib/live";
 import { useApi } from "@/lib/useApi";
 
 const HEAT = [{ label: "Off", hours: 0 }, { label: "24 hours", hours: 24 }, { label: "7 days", hours: 168 }];
 
 export default function CameraPage() {
-  const { cameraId } = useParams<{ cameraId: string }>();
+  const { storeId, cameraId } = useParams<{ storeId: string; cameraId: string }>();
+  const store = useApi<Store>(`/stores/${storeId}`);
   const [hours, setHours] = useState(24);
   const me = useApi<Me>("/auth/me");
   const camera = useApi<Camera>(`/cameras/${cameraId}`, 60_000); // picks up new stills
@@ -31,6 +33,19 @@ export default function CameraPage() {
   const liveOn = wantLive && !!liveCam && liveFailed === 0;
   const objects = showObjects && vision.data?.latest && !vision.data.latest.error ? vision.data.latest.objects : [];
   const showHeat = hours > 0 && heat.data && heat.data.max > 0;
+  const canEdit = me.data?.role !== "viewer";
+  const birdsMode = camera.data?.subject === "birds";
+  const [picked, setPicked] = useState<LiveTrack | null>(null);
+  const [subjectError, setSubjectError] = useState<string | null>(null);
+  const setSubject = async (subject: "people" | "birds") => {
+    if (!camera.data || camera.data.subject === subject) return;
+    try {
+      setSubjectError(null);
+      await api(`/cameras/${cameraId}`, { method: "PATCH", body: { name: camera.data.name, subject } });
+      camera.reload();
+    } catch (e) { setSubjectError((e as Error).message); }
+  };
+  const subjectWord = birdsMode ? "bird" : "person";
 
   return (
     <Shell>
@@ -39,11 +54,18 @@ export default function CameraPage() {
           <h1>{camera.data?.name ?? " "}</h1>
           <p className="small muted">
             {liveOn
-              ? `Live · ${liveCam!.people} ${liveCam!.people === 1 ? "person" : "people"} in view · detecting ${liveCam!.detect_fps} times a second`
+              ? `Live · ${liveCam!.people} ${liveCam!.people === 1 ? subjectWord : birdsMode ? "birds" : "people"} in view · detecting ${liveCam!.detect_fps} times a second`
+              : birdsMode ? "Watching birds. Draw areas for places like the perch, food and water."
               : "Zones tell the system what to measure in this camera’s view."}
           </p>
         </div>
         <div className="row">
+          {canEdit && camera.data && (
+            <div className="seg" role="group" aria-label="What this camera watches">
+              <button aria-pressed={!birdsMode} onClick={() => setSubject("people")}>People</button>
+              <button aria-pressed={birdsMode} onClick={() => setSubject("birds")}>Birds</button>
+            </div>
+          )}
           <div className="seg" role="group" aria-label="View">
             <button aria-pressed={liveOn} disabled={!liveCam} onClick={() => { setWantLive(true); setLiveFailed(0); }}
               title={liveCam ? "Live video from the agent on this computer" : "Live view needs the agent running on this computer"}>
@@ -60,6 +82,7 @@ export default function CameraPage() {
         </div>
       </div>
       {camera.error && <p className="err">{camera.error}</p>}
+      {subjectError && <p className="err">{subjectError}</p>}
       {camera.data && zones.data && (
         <ZoneEditor
           camera={camera.data}
@@ -71,7 +94,16 @@ export default function CameraPage() {
           liveZones={liveCam?.zones}
           onLiveError={() => setLiveFailed((n) => n + 1)}
           onChanged={zones.reload}
+          kinds={birdsMode ? ["area"] : undefined}
+          areaHelp={birdsMode ? "Click around a place in the cage, such as a perch, the food or water bowl, or the floor. Name it after the place." : undefined}
+          liveTracks={birdsMode ? liveCam?.tracks : undefined}
+          pickedTrack={picked?.id ?? null}
+          onPickTrack={birdsMode && canEdit ? setPicked : undefined}
         />
+      )}
+      {birdsMode && camera.data && (
+        <BirdsPanel cameraId={cameraId} timeZone={store.data?.timezone ?? "UTC"} canEdit={canEdit}
+          live={liveOn ? liveCam : undefined} picked={picked} onClearPick={() => setPicked(null)} />
       )}
       {camera.data && (
         <VisionPanel
@@ -86,7 +118,7 @@ export default function CameraPage() {
       {hours > 0 && (
         <div className="row small muted" style={{ marginTop: 10 }}>
           {showHeat
-            ? <>Where people walked: <span>fewer</span><span className="ramp" /><span>more</span></>
+            ? <>Where {birdsMode ? "birds spent time" : "people walked"}: <span>fewer</span><span className="ramp" /><span>more</span></>
             : heat.data && <>No heatmap data for this period yet.</>}
         </div>
       )}

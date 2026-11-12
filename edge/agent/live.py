@@ -113,7 +113,7 @@ class LiveHub:
                 continue
             x1, y1, x2, y2 = (int(t.box[0] * w), int(t.box[1] * h), int(t.box[2] * w), int(t.box[3] * h))
             cv2.rectangle(img, (x1, y1), (x2, y2), (80, 220, 80), thick)
-            label = f"#{t.id}"
+            label = t.label or f"#{t.id}"
             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
             cv2.rectangle(img, (x1, max(0, y1 - th - 6)), (x1 + tw + 6, y1), (80, 220, 80), -1)
             cv2.putText(img, label, (x1 + 3, y1 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
