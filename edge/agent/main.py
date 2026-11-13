@@ -22,8 +22,10 @@ from pathlib import Path
 
 from .audio import AudioReader
 from .buffer import Outbox
+from .calls import Answerer, CallLibrary, PatternWatcher
 from .follow import Controller, FollowSettings, Follower, FollowStore
-from .speaker import CameraLogin, SoundLibrary, Speakers
+from .language import assign, features
+from .speaker import CameraLogin, SoundLibrary, Speakers, to_alaw
 from .contract import CameraConfig, EdgeConfig, MetricsBatch
 from .detector import BIRD, CAT, DOG, PERSON, YoloxDetector
 from .live import LiveHub, LiveServer
@@ -103,9 +105,13 @@ def main(argv: list[str] | None = None) -> int:
     hub = LiveHub() if args.live_port else None
     speakers = Speakers(SoundLibrary(args.sounds_dir))
     follow_store = FollowStore(args.sounds_dir)
+    calls = CallLibrary(args.sounds_dir)
+    answerer = Answerer(calls, play=lambda cam, wav, why: speakers.play_async(cam, to_alaw(wav, 10), why))
+    watcher = PatternWatcher(calls)
     if hub is not None:
         hub.speakers = speakers
         hub.save_follow = follow_store.save
+        hub.calls, hub.answerer, hub.watcher = calls, answerer, watcher
     live_server = None
     if hub is not None:
         try:
@@ -124,16 +130,38 @@ def main(argv: list[str] | None = None) -> int:
                 outbox.put(batch)
                 uplink.drain(outbox)
 
+    def context(camera_id: str) -> dict:
+        """What was going on when a sound was heard: which birds were moving, any intruders."""
+        if hub is None:
+            return {}
+        cam = hub.snapshot()[1].get(camera_id, {})
+        moving = [b["name"] for b in (cam.get("birds") or {}).values() if b.get("in_view") and b.get("active")]
+        return {"moving": moving, "intruders": bool(cam.get("intruders"))}
+
     def start_audio(camera: CameraConfig, source: str, stop: threading.Event) -> None:
         def minutes(recs):
             handle(MetricsBatch(audio_minutes=recs))
 
-        AudioReader(
+        def clip(samples, start, peak):
+            feat = features(samples)
+            call = calls.save(camera.id, samples, start, peak, feat=feat, context=context(camera.id))
+            model = calls.vocabulary(camera.id).get("model")
+            type_id = call.type if call is not None else (assign(model, feat) if model and feat is not None else None)
+            pattern = watcher.heard(camera.id, type_id, start)
+            if pattern:
+                log.info("pattern heard on %s: %s", camera.name, pattern["sequence"])
+            answerer.heard(camera.id, type_id)
+
+        reader = AudioReader(
             camera.id, source, stop, on_minutes=minutes,
             on_pcm=(lambda pcm: hub.publish_pcm(camera.id, pcm)) if hub is not None else None,
             on_state=(lambda st: hub.publish_audio_state(camera.id, st)) if hub is not None else None,
             realtime_files=args.realtime_files,
+            muted=lambda: speakers.recently_played(camera.id),
+            on_clip=clip,
         ).start()
+        if hub is not None:
+            hub.audio_readers[camera.id] = reader
 
     def work(camera: CameraConfig, stop: threading.Event) -> None:
         source = overrides.get(camera.id, camera.source)
@@ -156,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
             detector = YoloxDetector(args.model, classes=classes)
             if not args.no_audio:
                 start_audio(camera, source, stop)
-            on_event = lambda kind, detail: speakers.on_bird_event(camera.id, kind, detail)  # noqa: E731
+            def on_event(kind, detail):
+                calls.record_event(camera.id, kind)
+                speakers.on_bird_event(camera.id, kind, detail)
             follower = None
             login = CameraLogin.from_source(source)
             if login is not None:

@@ -73,6 +73,20 @@ movement commands, run from the `edge` folder:
 `..\.venv\Scripts\python.exe -m agent.ptz probe CAMERA_IP` (it plays only silence and
 does not move the camera).
 
+**Bird language.** On a bird camera, every sound the birds make is recorded (a few
+seconds each, at most 30 an hour; the newest 300 are kept, plus any you star) and
+sorted into kinds of sound by its shape: pitch, rise or fall, length, syllables and
+tone. After 15 recordings the camera page shows each kind with a picture of the sound,
+lets you hear it, name it ("contact chirp", "alarm") and play it to the birds, and
+gives hints about when it happens: time of day, just before a panic, while a given bird
+is moving, often answered by another sound. Sequences the birds repeat are listed as
+patterns and recognised live. **Talk back** answers a sound with the reply you chose
+for its kind (the same sound, another kind, or nothing), after a short pause, at most
+every 2 minutes and 10 times an hour by default; the microphone ignores the camera's
+own speaker while it plays. This does not translate; it shows which sounds the birds
+use, when and in what order. Playing their sounds back can excite or stress birds:
+start rarely and quietly. Recordings stay on this PC in `data\sounds\calls`.
+
 **Auto-follow (pan/tilt cameras).** On the camera page, **Follow the birds** (or
 people) turns the camera so they stay near the middle of the picture: all birds or one
 you choose. It does not move while they are near the middle, and stops when they are

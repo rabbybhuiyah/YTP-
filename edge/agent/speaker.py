@@ -285,7 +285,12 @@ class Speakers:
         self.library = library
         self._speakers: dict[str, DahuaSpeaker] = {}
         self._last_auto: dict[str, float] = {}
+        self._played_until: dict[str, float] = {}
         self.last_event: dict[str, dict] = {}
+
+    def recently_played(self, camera_id: str, margin: float = 1.5) -> bool:
+        """True while the camera's speaker plays and shortly after: the microphone hears it too."""
+        return self.speaking(camera_id) or time.monotonic() < self._played_until.get(camera_id, 0.0) + margin
 
     def configure(self, camera_id: str, source: str | None) -> None:
         login = CameraLogin.from_source(source)
@@ -312,6 +317,8 @@ class Speakers:
             except SpeakerError as exc:
                 log.warning("speaker on camera %s: %s", camera_id, exc)
                 self.last_event[camera_id] = {"kind": "speaker_error", "detail": str(exc), "time": time.time()}
+            finally:
+                self._played_until[camera_id] = time.monotonic()
 
         threading.Thread(target=run, daemon=True, name=f"speaker-{camera_id}").start()
 

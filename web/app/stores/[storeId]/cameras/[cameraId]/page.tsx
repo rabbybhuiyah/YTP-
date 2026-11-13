@@ -2,6 +2,7 @@
 import { useParams } from "next/navigation";
 import { BirdsPanel } from "@/components/BirdsPanel";
 import { FollowPanel } from "@/components/FollowPanel";
+import { LanguagePanel } from "@/components/LanguagePanel";
 import { SoundPanel } from "@/components/SoundPanel";
 import { SpeakerPanel } from "@/components/SpeakerPanel";
 import { useMemo, useState } from "react";
@@ -127,6 +128,7 @@ export default function CameraPage() {
       {camera.data && (
         <SoundPanel cameraId={cameraId} timeZone={store.data?.timezone ?? "UTC"} audio={liveCam?.audio} liveAvailable={!!liveCam} />
       )}
+      {birdsMode && camera.data && <LanguagePanel cameraId={cameraId} live={liveCam} canEdit={canEdit} />}
       {camera.data && (
         <SpeakerPanel cameraId={cameraId} live={liveCam} canEdit={canEdit} birdsMode={birdsMode} />
       )}

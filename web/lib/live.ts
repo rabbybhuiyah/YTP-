@@ -16,7 +16,20 @@ export type LiveCamera = {
   audio?: LiveAudio | null;
   speaker?: { speaking: boolean; last_event: { kind: string; detail: string; time: number } | null } | null;
   follow?: FollowState | null;
+  language?: {
+    last_pattern: { sequence: number[]; count: number; time: number } | null;
+    last_answer: { heard_type: number | null; reply_type: number | null; call: string; time: number } | null;
+  } | null;
 };
+export type SoundType = { id: number; name: string; reply: string; count: number; example: string; hints: string[]; kept: string[] };
+export type Pattern = { sequence: number[]; count: number; last: number; hints: string[] };
+export type Recording = { id: string; time: number; seconds: number; peak_db: number; kept: boolean; manual: boolean; type: number | null };
+export type Language = {
+  types: SoundType[]; patterns: Pattern[]; recordings: number; min_recordings: number;
+  learned_at: number | null; learned_from: number; recent: Recording[];
+};
+export type AnswerSettings = { enabled: boolean; delay_s: number; min_interval_min: number; max_per_hour: number };
+export const recordingUrl = (id: string, kind: "wav" | "png") => `${LIVE_URL}/recordings/${id}.${kind}`;
 export type FollowState = {
   enabled: boolean; target: string | null; reverse: boolean;
   moving: boolean; paused: boolean; method: string | null; error: string | null;

@@ -13,6 +13,7 @@ import logging
 import math
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
 
@@ -29,6 +30,9 @@ CALL_RISE_DB = 12.0      # a call is this much louder than the background
 CALL_GAP_S = 0.25        # shorter gaps belong to the same call
 FLOOR_RISE_DB = 0.02     # the background estimate rises slowly (per 0.1 s) and falls at once
 SILENT_DB = -90.0
+CLIP_MEMORY_S = 12.0     # sound kept in memory for recordings
+CLIP_TAIL_S = 0.3        # sound kept before and after a call in its recording
+CLIP_MAX_S = 4.0
 
 
 def level_db(samples: np.ndarray) -> float:
@@ -42,8 +46,14 @@ def level_db(samples: np.ndarray) -> float:
 class AudioMonitor:
     """Turns a stream of 16 kHz samples into loudness, calls and one-minute records."""
 
-    def __init__(self, camera_id: str):
+    def __init__(self, camera_id: str, muted: Callable[[], bool] | None = None,
+                 on_call: Callable[[float, float, float], None] | None = None):
         self.camera_id = camera_id
+        # muted(): True while our own speaker plays, so its sound is not taken for a bird call
+        self.muted = muted
+        self.on_call = on_call  # (start time, end time, peak dB) once a call has ended
+        self._call_start: float | None = None
+        self._call_peak = SILENT_DB
         self._buf = np.zeros(0, dtype=np.int16)
         self.floor: float | None = None
         self.level = SILENT_DB
@@ -90,11 +100,20 @@ class AudioMonitor:
         else:
             self.floor += FLOOR_RISE_DB
         loud = db > self.floor + CALL_RISE_DB
+        if self.muted is not None and self.muted():
+            loud = False  # our own playback: neither a call nor "loud"
+            self._call_start = None
         if loud and not self._loud and t - self._last_call_end > CALL_GAP_S:
             self._calls += 1
             self.calls_total += 1
+            self._call_start, self._call_peak = t, db
+        if loud:
+            self._call_peak = max(self._call_peak, db)
         if self._loud and not loud:
             self._last_call_end = t
+            if self._call_start is not None and self.on_call is not None:
+                self.on_call(self._call_start, t, self._call_peak)
+            self._call_start = None
         self._loud = loud
         self._energy += 10 ** (db / 10)
         self._windows += 1
@@ -139,8 +158,15 @@ class AudioReader:
                  on_minutes: Callable[[list[AudioMinute]], None],
                  on_pcm: Callable[[bytes], None] | None = None,
                  on_state: Callable[[dict], None] | None = None,
-                 realtime_files: bool = False, reconnect_delay: float = 10.0):
-        self.monitor = AudioMonitor(camera_id)
+                 realtime_files: bool = False, reconnect_delay: float = 10.0,
+                 muted: Callable[[], bool] | None = None,
+                 on_clip: Callable[[np.ndarray, float, float], None] | None = None):
+        self.monitor = AudioMonitor(camera_id, muted=muted, on_call=self._call_ended)
+        # the last few seconds of sound, to cut recordings from: (start time, samples)
+        self._recent: deque[tuple[float, np.ndarray]] = deque()
+        self._recent_lock = threading.Lock()
+        self._pending: list[tuple[float, float, float]] = []  # calls waiting for their last bit of sound
+        self._on_clip = on_clip  # (samples, start time, peak dB)
         self._source, self._stop = source, stop
         self._on_minutes, self._on_pcm, self._on_state = on_minutes, on_pcm, on_state
         self._realtime_files = realtime_files
@@ -206,8 +232,40 @@ class AudioReader:
 
     _last_state = 0.0
 
+    def _call_ended(self, start: float, end: float, peak: float) -> None:
+        if self._on_clip is not None:
+            self._pending.append((start, end, peak))
+
+    def recent(self, seconds: float, until: float | None = None, since: float | None = None) -> np.ndarray:
+        """The sound between `since` (default: `seconds` before `until`) and `until` (default: latest)."""
+        with self._recent_lock:
+            chunks = list(self._recent)
+        if not chunks:
+            return np.zeros(0, dtype=np.int16)
+        latest = chunks[-1][0] + chunks[-1][1].size / RATE
+        until = latest if until is None else min(until, latest)
+        since = until - seconds if since is None else since
+        first = chunks[0][0]
+        allpcm = np.concatenate([c for _, c in chunks])
+        a = max(0, int((since - first) * RATE))
+        b = max(a, int((until - first) * RATE))
+        return allpcm[a:b]
+
     def _handle(self, samples: np.ndarray, ts: float) -> None:
+        with self._recent_lock:
+            self._recent.append((ts, samples))
+            while self._recent and ts - self._recent[0][0] > CLIP_MEMORY_S:
+                self._recent.popleft()
         closed = self.monitor.feed(samples, ts)
+        if self._pending and self._on_clip is not None:
+            latest = ts + samples.size / RATE
+            ready = [p for p in self._pending if latest >= p[1] + CLIP_TAIL_S]
+            self._pending = [p for p in self._pending if latest < p[1] + CLIP_TAIL_S]
+            for start, end, peak in ready:
+                since = max(start - CLIP_TAIL_S, end + CLIP_TAIL_S - CLIP_MAX_S)
+                clip = self.recent(0, until=end + CLIP_TAIL_S, since=since)
+                if clip.size:
+                    self._on_clip(clip, since, peak)
         if closed:
             self._on_minutes(closed)
         if self._on_pcm is not None:

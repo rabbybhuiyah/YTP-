@@ -9,6 +9,14 @@
     GET /sounds, POST /sounds?name=..., DELETE /sounds/{id}
     GET /auto-response, PUT /auto-response
     GET /cameras/{camera_id}/follow, PUT /cameras/{camera_id}/follow   auto-follow settings
+    GET /language/{camera_id}                       sound types, patterns and recent recordings
+    POST /language/{camera_id}/learn                regroup the recordings into sound types now
+    PUT /language/{camera_id}/types/{n}             {"name": ..., "reply": "same" | "none" | "<type>"}
+    GET /recordings/{id}.wav, GET /recordings/{id}.png (picture of the sound)
+    POST /recordings/{id}/keep {"kept": true}, DELETE /recordings/{id}
+    POST /cameras/{camera_id}/play-recording {"recording": id}
+    POST /cameras/{camera_id}/record-now            keeps the last 10 seconds of sound
+    GET /answer, PUT /answer                        talking back: on/off and limits
     POST /cameras/{camera_id}/ptz        {"pan": -1..1, "tilt": -1..1}; both 0 stops
 
 Requests that change something are accepted only from the dashboard's own
@@ -57,6 +65,10 @@ class LiveHub:
         self.speakers = None  # agent.speaker.Speakers, when the speaker is available
         self.followers: dict = {}  # camera id -> agent.follow.Follower, for steerable cameras
         self.save_follow = None    # callable(camera_id, settings)
+        self.calls = None          # agent.calls.CallLibrary
+        self.answerer = None       # agent.calls.Answerer
+        self.watcher = None        # agent.calls.PatternWatcher
+        self.audio_readers: dict = {}
         self._cams: dict[str, _Camera] = {}
         self._cond = threading.Condition()
         self.max_width = max_width
@@ -142,7 +154,10 @@ class LiveHub:
                       "speaker": None if self.speakers is None else {
                           "speaking": self.speakers.speaking(cid),
                           "last_event": self.speakers.last_event.get(cid)},
-                      "follow": self.followers[cid].state() if cid in self.followers else None}
+                      "follow": self.followers[cid].state() if cid in self.followers else None,
+                      "language": None if self.watcher is None else {
+                          "last_pattern": self.watcher.last.get(cid),
+                          "last_answer": self.answerer.last_answer.get(cid) if self.answerer else None}}
                 for cid, c in self._cams.items()
             }
 
@@ -261,6 +276,9 @@ class _Handler(BaseHTTPRequestHandler):
                     self._json(422, {"detail": "pan and tilt must be numbers"})
                 except Exception as exc:  # noqa: BLE001 (camera refused or unreachable)
                     self._json(409, {"detail": str(exc)})
+        elif parts and parts[0] in ("language", "recordings") or (
+                len(parts) == 3 and parts[0] == "cameras" and parts[2] in ("play-recording", "record-now")):
+            self._language_post(parts)
         elif parts == ["sounds"]:
             body = self._body(MAX_UPLOAD)
             if body is not None:
@@ -277,6 +295,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         path_parts = self.path.split("?")[0].strip("/").split("/")
+        if path_parts[0] in ("language", "answer"):
+            self._language_put(path_parts)
+            return
         if len(path_parts) == 3 and path_parts[0] == "cameras" and path_parts[2] == "follow":
             from .follow import FollowSettings
 
@@ -315,6 +336,13 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "recordings" and self.hub.calls is not None:
+            try:
+                self.hub.calls.delete(parts[1])
+                self._json(200, {"ok": True})
+            except KeyError:
+                self._json(404, {"detail": "No such recording"})
+            return
         if len(parts) == 2 and parts[0] == "sounds":
             self._speaker_call(lambda s: (s.library.delete(parts[1]), (200, {"ok": True}))[1])
         else:
@@ -339,6 +367,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._events()
             elif path.startswith("/cameras/") and path.endswith("/live.mjpg"):
                 self._mjpeg(path[len("/cameras/"):-len("/live.mjpg")])
+            elif path.startswith("/language/") or path.startswith("/recordings/") or path == "/answer":
+                self._language_get(path)
             elif path == "/sounds":
                 from dataclasses import asdict
 
@@ -418,6 +448,151 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps({'time': time.time(), 'cameras': state})}\n\n".encode())
             self.wfile.flush()
             time.sleep(0.2)
+
+
+def _recording_out(c) -> dict:
+    return {"id": c.id, "time": c.time, "seconds": c.seconds, "peak_db": c.peak_db, "kept": c.kept,
+            "manual": c.manual, "type": c.type}
+
+
+def _language_methods():
+    """Handlers for the birds' vocabulary; attached to _Handler below."""
+
+    def _send_bytes(self, data: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self._cors()
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _language_get(self, path: str) -> None:
+        lib = self.hub.calls
+        if lib is None:
+            self._json(503, {"detail": "Sound recording is not available on this agent"})
+            return
+        parts = path.strip("/").split("/")
+        if parts == ["answer"]:
+            from dataclasses import asdict
+
+            self._json(200, asdict(lib.answer_settings()))
+        elif len(parts) == 2 and parts[0] == "language":
+            from .language import MIN_CALLS
+
+            cam = parts[1]
+            v = lib.vocabulary(cam)
+            recs = sorted(lib.list(cam), key=lambda c: -c.time)
+            counts = {}
+            for c in recs:
+                if c.type is not None:
+                    counts[c.type] = counts.get(c.type, 0) + 1
+            types = [{**t, "count": counts.get(t["id"], t["count"]),
+                      "kept": [r.id for r in recs if r.type == t["id"] and r.kept][:5]} for t in v.get("types", [])]
+            self._json(200, {
+                "types": types, "patterns": v.get("patterns", []), "recordings": len(recs),
+                "min_recordings": MIN_CALLS, "learned_at": v.get("learned_at"),
+                "learned_from": v.get("learned_from", 0),
+                "recent": [_recording_out(c) for c in recs[:40]],
+            })
+        elif len(parts) == 2 and parts[0] == "recordings" and parts[1].endswith((".wav", ".png")):
+            rid, ext = parts[1][:-4], parts[1][-3:]
+            try:
+                wav = lib.wav(rid)
+            except KeyError:
+                self._json(404, {"detail": "No such recording"})
+                return
+            if ext == "wav":
+                self._send_bytes(wav, "audio/wav")
+            else:
+                from .language import read_wav, spectrogram_png
+
+                self._send_bytes(spectrogram_png(read_wav(wav)), "image/png")
+        else:
+            self._json(404, {"detail": "Not found"})
+
+    def _language_post(self, parts: list[str]) -> None:
+        import threading
+
+        lib = self.hub.calls
+        if lib is None:
+            self._json(503, {"detail": "Sound recording is not available on this agent"})
+            return
+        if len(parts) == 3 and parts[0] == "language" and parts[2] == "learn":
+            v = lib.relearn(parts[1])
+            if not v.get("types"):
+                self._json(409, {"detail": "Not enough recordings yet to learn from"})
+            else:
+                self._json(200, {"types": len(v["types"]), "patterns": len(v.get("patterns", []))})
+        elif len(parts) == 3 and parts[0] == "recordings" and parts[2] == "keep":
+            body = self._body(200)
+            if body is None:
+                return
+            try:
+                c = lib.keep(parts[1], bool(json.loads(body).get("kept", True)))
+                self._json(200, _recording_out(c))
+            except (KeyError, ValueError):
+                self._json(404, {"detail": "No such recording"})
+        elif parts[0] == "cameras" and parts[2] == "play-recording":
+            body = self._body(200)
+            if body is None:
+                return
+            rid = (json.loads(body or b"{}") or {}).get("recording", "")
+            try:
+                wav = lib.wav(rid)
+            except KeyError:
+                self._json(404, {"detail": "No such recording"})
+                return
+            from .speaker import to_alaw
+
+            self._speaker_call(lambda s: (s.play_async(parts[1], to_alaw(wav, 10), "playing a recording"), (202, {"ok": True}))[1])
+        elif parts[0] == "cameras" and parts[2] == "record-now":
+            reader = self.hub.audio_readers.get(parts[1])
+            samples = reader.recent(10.0) if reader is not None else None
+            if samples is None or samples.size == 0:
+                self._json(409, {"detail": "No sound from this camera right now"})
+                return
+            import time as _t
+
+            from .audio import RATE
+
+            c = lib.save(parts[1], samples, _t.time() - samples.size / RATE, 0.0, manual=True)
+            if c is not None:
+                lib.keep(c.id, True)
+            self._json(201, _recording_out(c) if c else {"ok": False})
+        else:
+            self._json(404, {"detail": "Not found"})
+
+    def _language_put(self, parts: list[str]) -> None:
+        from dataclasses import asdict
+
+        from .calls import AnswerSettings
+
+        lib = self.hub.calls
+        body = self._body(2000)
+        if body is None:
+            return
+        if lib is None:
+            self._json(503, {"detail": "Sound recording is not available on this agent"})
+            return
+        try:
+            data = json.loads(body)
+            if parts == ["answer"]:
+                self._json(200, asdict(lib.set_answer_settings(AnswerSettings(**data))))
+            elif len(parts) == 4 and parts[0] == "language" and parts[2] == "types":
+                self._json(200, lib.set_type(parts[1], int(parts[3]), data.get("name"), data.get("reply")))
+            else:
+                self._json(404, {"detail": "Not found"})
+        except KeyError:
+            self._json(404, {"detail": "No such sound type"})
+        except (TypeError, ValueError) as exc:
+            self._json(422, {"detail": str(exc) or "Invalid request"})
+
+    return {f.__name__: f for f in (_send_bytes, _language_get, _language_post, _language_put)}
+
+
+for _name, _fn in _language_methods().items():
+    setattr(_Handler, _name, _fn)
 
 
 class LiveServer:
