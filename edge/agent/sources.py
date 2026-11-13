@@ -56,6 +56,15 @@ def open_capture(source: str) -> cv2.VideoCapture:
     return cv2.VideoCapture(target)
 
 
+_ROTATIONS = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+
+
+def rotator(degrees: int):
+    """A function that turns a frame clockwise by `degrees`, or None for no rotation."""
+    code = _ROTATIONS.get(degrees % 360)
+    return None if code is None else (lambda frame: cv2.rotate(frame, code))
+
+
 def video_duration(path: str) -> float:
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
@@ -70,7 +79,7 @@ def _stopped(stop: threading.Event | None) -> bool:
 
 def file_frames(
     path: str, target_fps: float, start_ts: float, stop: threading.Event | None = None,
-    on_frame=None, realtime: bool = False,
+    on_frame=None, realtime: bool = False, transform=None,
 ) -> Iterator[tuple[np.ndarray, float]]:
     """Yields (frame, timestamp) at roughly `target_fps`, timestamps from video time."""
     cap = cv2.VideoCapture(path)
@@ -88,6 +97,8 @@ def file_frames(
             if index % step == 0:
                 ok, frame = cap.retrieve()
                 if ok:
+                    if transform is not None:
+                        frame = transform(frame)
                     if on_frame is not None:
                         on_frame(frame)
                     if realtime:  # play at the video's own speed, for a live-looking demo
@@ -109,12 +120,13 @@ class LatestFrameReader:
     """
 
     def __init__(self, source: str, stop: threading.Event, on_frame=None,
-                 reconnect_delay: float = 5.0, opener=None):
+                 reconnect_delay: float = 5.0, opener=None, transform=None):
         self._source = source
         self._stop = stop
         self._on_frame = on_frame  # called with every frame, e.g. for the live view
         self._reconnect_delay = reconnect_delay
         self._opener = opener or open_capture
+        self._transform = transform  # e.g. rotation, applied once per frame
         self._cond = threading.Condition()
         self._frame: np.ndarray | None = None
         self._ts = 0.0
@@ -140,6 +152,8 @@ class LatestFrameReader:
                     if not ok or frame is None:
                         log.warning("%s stopped sending frames, reconnecting", redact(self._source))
                         break
+                    if self._transform is not None:
+                        frame = self._transform(frame)
                     with self._cond:
                         if self._frame is not None and self._seq_taken < self._seq:
                             self.dropped += 1
@@ -172,9 +186,9 @@ class LatestFrameReader:
 
 
 def live_frames(
-    source: str, target_fps: float, stop: threading.Event | None = None, on_frame=None,
+    source: str, target_fps: float, stop: threading.Event | None = None, on_frame=None, transform=None,
 ) -> Iterator[tuple[np.ndarray, float]]:
     """Yields (frame, wall-clock timestamp) from a stream or webcam until stopped,
     always the newest frame available."""
-    reader = LatestFrameReader(source, stop or threading.Event(), on_frame=on_frame)
+    reader = LatestFrameReader(source, stop or threading.Event(), on_frame=on_frame, transform=transform)
     yield from reader.frames(target_fps)

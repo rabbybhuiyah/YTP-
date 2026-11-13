@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Bird
-from ..schemas.api import BirdIn, BirdOut, BirdReport, BirdUpdate
+from ..schemas.api import BirdIn, BirdOut, BirdReport, BirdUpdate, SoundReport
 from ..services import birds as bird_service
+from ..services import sound as sound_service
 from ..services.tenancy import Ctx, bird_for, camera_for, get_ctx, require_writer
 
 router = APIRouter(tags=["birds"])
@@ -67,3 +68,19 @@ def bird_report(
     if start.tzinfo is None or end.tzinfo is None or start >= end or end - start > timedelta(days=93):
         raise HTTPException(status_code=422, detail="from/to must include a UTC offset, from < to, at most 93 days")
     return bird_service.report(db, camera, start, end)
+
+
+@router.get("/cameras/{camera_id}/sound/report", response_model=SoundReport)
+def sound_report(
+    camera_id: str,
+    start: datetime | None = Query(default=None, alias="from"),
+    end: datetime | None = Query(default=None, alias="to"),
+    ctx: Ctx = Depends(get_ctx),
+    db: Session = Depends(get_db),
+):
+    camera = camera_for(db, ctx, camera_id)
+    end = end or datetime.now(timezone.utc)
+    start = start or end - timedelta(days=1)
+    if start.tzinfo is None or end.tzinfo is None or start >= end or end - start > timedelta(days=31):
+        raise HTTPException(status_code=422, detail="from/to must include a UTC offset, from < to, at most 31 days")
+    return sound_service.report(db, camera, start, end)

@@ -36,6 +36,7 @@ class CameraConfig(BaseModel):
     name: str
     source: str | None = None
     subject: Literal["people", "birds"] = "people"
+    rotation: Literal[0, 90, 180, 270] = 0  # degrees clockwise, applied to every frame
     zones: list[ZoneConfig] = Field(default_factory=list)
     birds: list[BirdProfile] = Field(default_factory=list)
 
@@ -85,6 +86,16 @@ class BirdMinute(BaseModel):
     zones: dict[str, float] = Field(default_factory=dict)  # zone id -> seconds
 
 
+class AudioMinute(BaseModel):
+    camera_id: str
+    minute_start: datetime
+    level_avg_db: float   # dB relative to full scale; quieter is more negative
+    level_peak_db: float
+    floor_db: float       # background level
+    loud_s: float         # seconds well above the background
+    calls: int            # chirps/squawks: jumps well above the background
+
+
 class MetricsBatch(BaseModel):
     # Lets the cloud recognise a retried upload and not apply it twice.
     batch_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -93,6 +104,8 @@ class MetricsBatch(BaseModel):
     heatmaps: list[Heatmap] = Field(default_factory=list)
     reference_frames: list[ReferenceFrame] = Field(default_factory=list)
     bird_minutes: list[BirdMinute] = Field(default_factory=list)
+    audio_minutes: list[AudioMinute] = Field(default_factory=list)
 
     def is_empty(self) -> bool:
-        return not (self.buckets or self.dwell_samples or self.heatmaps or self.reference_frames or self.bird_minutes)
+        return not (self.buckets or self.dwell_samples or self.heatmaps or self.reference_frames
+                    or self.bird_minutes or self.audio_minutes)

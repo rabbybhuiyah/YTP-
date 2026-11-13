@@ -3,6 +3,14 @@
     GET /health
     GET /cameras/{camera_id}/live.mjpg   annotated live video (MJPEG, plays in an <img>)
     GET /events                          live counts for every camera (server-sent events)
+    GET /cameras/{camera_id}/audio.pcm   live sound: raw 16-bit mono 16 kHz, little-endian
+    POST /cameras/{camera_id}/talk       body: a recording (any format) to say through the camera
+    POST /cameras/{camera_id}/play       {"sound": id} plays a saved sound
+    GET /sounds, POST /sounds?name=..., DELETE /sounds/{id}
+    GET /auto-response, PUT /auto-response
+
+Requests that change something are accepted only from the dashboard's own
+addresses (checked on the Origin header), so other websites cannot use them.
 
 Bound to 127.0.0.1, so it is reachable only from the computer the agent runs on.
 Browsers may read /events only from the dashboard origins given at start-up.
@@ -11,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import threading
 import time
 from dataclasses import dataclass, field
@@ -35,12 +44,15 @@ class _Camera:
     state_seq: int = 0
     updated: float = 0.0
     detect_fps: float = 0.0
+    audio: dict | None = None
+    listeners: list = field(default_factory=list)  # queues of raw sound for live listening
 
 
 class LiveHub:
     """The newest frame, tracks and counts per camera, shared between threads."""
 
     def __init__(self, max_width: int = 960, jpeg_quality: int = 75):
+        self.speakers = None  # agent.speaker.Speakers, when the speaker is available
         self._cams: dict[str, _Camera] = {}
         self._cond = threading.Condition()
         self.max_width = max_width
@@ -66,6 +78,39 @@ class LiveHub:
             cam.updated = time.time()
             self._cond.notify_all()
 
+    def publish_audio_state(self, camera_id: str, audio: dict) -> None:
+        with self._cond:
+            cam = self._cam(camera_id)
+            cam.audio = audio
+            cam.state_seq += 1
+            self._cond.notify_all()
+
+    def publish_pcm(self, camera_id: str, pcm: bytes) -> None:
+        """Hands raw sound to everyone listening. Slow listeners lose sound, never the camera."""
+        cam = self._cams.get(camera_id)
+        if cam is None:
+            return
+        for q in list(cam.listeners):
+            try:
+                q.put_nowait(pcm)
+            except queue.Full:
+                pass
+
+    def listen(self, camera_id: str) -> "queue.Queue[bytes] | None":
+        with self._cond:
+            cam = self._cams.get(camera_id)
+            if cam is None or cam.audio is None:
+                return None
+            q: queue.Queue[bytes] = queue.Queue(maxsize=50)  # about 5 s of sound
+            cam.listeners.append(q)
+            return q
+
+    def stop_listening(self, camera_id: str, q) -> None:
+        with self._cond:
+            cam = self._cams.get(camera_id)
+            if cam is not None and q in cam.listeners:
+                cam.listeners.remove(q)
+
     def forget(self, camera_id: str) -> None:
         with self._cond:
             self._cams.pop(camera_id, None)
@@ -89,7 +134,10 @@ class LiveHub:
             seq = sum(c.state_seq for c in self._cams.values())
             return seq, {
                 cid: {"name": c.name, "people": len(c.tracks), "detect_fps": round(c.detect_fps, 1),
-                      "updated": c.updated, **c.state}
+                      "updated": c.updated, **c.state, "audio": c.audio,
+                      "speaker": None if self.speakers is None else {
+                          "speaking": self.speakers.speaking(cid),
+                          "last_event": self.speakers.last_event.get(cid)}}
                 for cid, c in self._cams.items()
             }
 
@@ -138,6 +186,96 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
 
+    def do_OPTIONS(self):  # noqa: N802  (CORS preflight from the dashboard)
+        self.send_response(204 if self.headers.get("Origin") in self.origins else 403)
+        self._cors()
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _allowed(self) -> bool:
+        """Changes only from the dashboard. A browser always sends Origin on these requests."""
+        if self.headers.get("Origin") in self.origins:
+            return True
+        self._json(403, {"detail": "Only the dashboard on this computer may do this"})
+        return False
+
+    def _body(self, limit: int) -> bytes | None:
+        size = int(self.headers.get("Content-Length") or 0)
+        if size <= 0 or size > limit:
+            self._json(413 if size > limit else 400, {"detail": "Missing or too large body"})
+            return None
+        return self.rfile.read(size)
+
+    def _speaker_call(self, fn) -> None:
+        from .speaker import SpeakerError
+
+        if self.hub.speakers is None:
+            self._json(503, {"detail": "The speaker is not available on this agent"})
+            return
+        try:
+            self._json(*fn(self.hub.speakers))
+        except SpeakerError as exc:
+            self._json(409, {"detail": str(exc)})
+
+    def do_POST(self):  # noqa: N802
+        from dataclasses import asdict
+        from urllib.parse import parse_qs, urlsplit
+
+        from .speaker import MAX_TALK_S, MAX_UPLOAD, to_alaw
+
+        if not self._allowed():
+            return
+        url = urlsplit(self.path)
+        parts = url.path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "cameras" and parts[2] == "talk":
+            body = self._body(MAX_UPLOAD)
+            if body is not None:
+                self._speaker_call(lambda s: (s.play_async(parts[1], to_alaw(body, MAX_TALK_S), "talk"), (202, {"ok": True}))[1])
+        elif len(parts) == 3 and parts[0] == "cameras" and parts[2] == "play":
+            body = self._body(1000)
+            if body is not None:
+                sound = (json.loads(body or b"{}") or {}).get("sound", "")
+                self._speaker_call(lambda s: (s.play_async(parts[1], s.library.get(sound), "play"), (202, {"ok": True}))[1])
+        elif parts == ["sounds"]:
+            body = self._body(MAX_UPLOAD)
+            if body is not None:
+                name = parse_qs(url.query).get("name", ["Sound"])[0]
+                self._speaker_call(lambda s: (201, asdict(s.library.add(name, body))))
+        else:
+            self._json(404, {"detail": "Not found"})
+
+    def do_PUT(self):  # noqa: N802
+        from dataclasses import asdict
+
+        from .speaker import AutoResponse
+
+        if not self._allowed():
+            return
+        if self.path.split("?")[0] != "/auto-response":
+            self._json(404, {"detail": "Not found"})
+            return
+        body = self._body(2000)
+        if body is None:
+            return
+        try:
+            wanted = AutoResponse(**json.loads(body))
+        except (TypeError, ValueError):
+            self._json(422, {"detail": "Invalid settings"})
+            return
+        self._speaker_call(lambda s: (200, asdict(s.library.set_auto_response(wanted))))
+
+    def do_DELETE(self):  # noqa: N802
+        if not self._allowed():
+            return
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "sounds":
+            self._speaker_call(lambda s: (s.library.delete(parts[1]), (200, {"ok": True}))[1])
+        else:
+            self._json(404, {"detail": "Not found"})
+
     def _json(self, code: int, body: dict) -> None:
         data = json.dumps(body).encode()
         self.send_response(code)
@@ -157,6 +295,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._events()
             elif path.startswith("/cameras/") and path.endswith("/live.mjpg"):
                 self._mjpeg(path[len("/cameras/"):-len("/live.mjpg")])
+            elif path == "/sounds":
+                from dataclasses import asdict
+
+                self._speaker_call(lambda s: (200, {"sounds": [asdict(x) for x in s.library.list()]}))
+            elif path == "/auto-response":
+                from dataclasses import asdict
+
+                self._speaker_call(lambda s: (200, asdict(s.library.auto_response())))
+            elif path.startswith("/cameras/") and path.endswith("/audio.pcm"):
+                self._pcm(path[len("/cameras/"):-len("/audio.pcm")])
             else:
                 self._json(404, {"detail": "Not found"})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -187,6 +335,30 @@ class _Handler(BaseHTTPRequestHandler):
                 + jpeg + b"\r\n"
             )
             self.wfile.flush()
+
+    def _pcm(self, camera_id: str) -> None:
+        q = self.hub.listen(camera_id)
+        if q is None:
+            self._json(404, {"detail": "No live sound for this camera"})
+            return
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Sample-Rate", "16000")
+            self.send_header("Access-Control-Expose-Headers", "X-Sample-Rate")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self._cors()
+            self.end_headers()
+            while True:
+                try:
+                    chunk = q.get(timeout=10)
+                except queue.Empty:
+                    return  # the sound stopped
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        finally:
+            self.hub.stop_listening(camera_id, q)
 
     def _events(self) -> None:
         self.send_response(200)

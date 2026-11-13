@@ -1,6 +1,8 @@
 "use client";
 import { useParams } from "next/navigation";
 import { BirdsPanel } from "@/components/BirdsPanel";
+import { SoundPanel } from "@/components/SoundPanel";
+import { SpeakerPanel } from "@/components/SpeakerPanel";
 import { useMemo, useState } from "react";
 import { Shell } from "@/components/Shell";
 import { VisionPanel } from "@/components/VisionPanel";
@@ -37,13 +39,21 @@ export default function CameraPage() {
   const birdsMode = camera.data?.subject === "birds";
   const [picked, setPicked] = useState<LiveTrack | null>(null);
   const [subjectError, setSubjectError] = useState<string | null>(null);
-  const setSubject = async (subject: "people" | "birds") => {
-    if (!camera.data || camera.data.subject === subject) return;
+  const patchCamera = async (change: Partial<Pick<Camera, "subject" | "rotation">>) => {
+    if (!camera.data) return;
     try {
       setSubjectError(null);
-      await api(`/cameras/${cameraId}`, { method: "PATCH", body: { name: camera.data.name, subject } });
+      await api(`/cameras/${cameraId}`, { method: "PATCH", body: { name: camera.data.name, ...change } });
       camera.reload();
+      zones.reload(); // zones turn with the picture
     } catch (e) { setSubjectError((e as Error).message); }
+  };
+  const setSubject = (subject: "people" | "birds") => {
+    if (camera.data && camera.data.subject !== subject) patchCamera({ subject });
+  };
+  const rotate = () => {
+    if (!camera.data) return;
+    patchCamera({ rotation: ((camera.data.rotation + 90) % 360) as Camera["rotation"] });
   };
   const subjectWord = birdsMode ? "bird" : "person";
 
@@ -65,6 +75,11 @@ export default function CameraPage() {
               <button aria-pressed={!birdsMode} onClick={() => setSubject("people")}>People</button>
               <button aria-pressed={birdsMode} onClick={() => setSubject("birds")}>Birds</button>
             </div>
+          )}
+          {canEdit && camera.data && (
+            <button onClick={rotate} title="Turn the picture a quarter turn clockwise. Press twice for an upside-down camera.">
+              ↻ Rotate{camera.data.rotation ? ` (${camera.data.rotation}°)` : ""}
+            </button>
           )}
           <div className="seg" role="group" aria-label="View">
             <button aria-pressed={liveOn} disabled={!liveCam} onClick={() => { setWantLive(true); setLiveFailed(0); }}
@@ -104,6 +119,12 @@ export default function CameraPage() {
       {birdsMode && camera.data && (
         <BirdsPanel cameraId={cameraId} timeZone={store.data?.timezone ?? "UTC"} canEdit={canEdit}
           live={liveOn ? liveCam : undefined} picked={picked} onClearPick={() => setPicked(null)} />
+      )}
+      {camera.data && (
+        <SoundPanel cameraId={cameraId} timeZone={store.data?.timezone ?? "UTC"} audio={liveCam?.audio} liveAvailable={!!liveCam} />
+      )}
+      {camera.data && (
+        <SpeakerPanel cameraId={cameraId} live={liveCam} canEdit={canEdit} birdsMode={birdsMode} />
       )}
       {camera.data && (
         <VisionPanel

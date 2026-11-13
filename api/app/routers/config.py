@@ -14,11 +14,18 @@ from ..services.tenancy import Ctx, camera_for, device_for, get_ctx, require_wri
 router = APIRouter(tags=["config"])
 
 
+def rotate_point(x: float, y: float, turns: int) -> tuple[float, float]:
+    """Where a normalised point lands after turning the picture clockwise `turns` x 90 degrees."""
+    for _ in range(turns % 4):
+        x, y = 1 - y, x
+    return round(x, 6), round(y, 6)
+
+
 def _camera_out(c: Camera) -> CameraOut:
     return CameraOut(
         id=c.id, store_id=c.store_id, name=c.name,
         has_stream_url=bool(c.rtsp_url_encrypted), has_reference_frame=c.reference_frame_at is not None,
-        reference_frame_at=c.reference_frame_at, subject=c.subject,
+        reference_frame_at=c.reference_frame_at, subject=c.subject, rotation=c.rotation,
     )
 
 
@@ -89,6 +96,12 @@ def update_camera(camera_id: str, body: CameraIn, ctx: Ctx = Depends(require_wri
     camera.name = body.name
     if body.subject is not None:
         camera.subject = body.subject
+    if body.rotation is not None and body.rotation != camera.rotation:
+        # Zones were drawn on the old picture: turn them with it so they stay on the same spots.
+        turns = ((body.rotation - camera.rotation) % 360) // 90
+        for zone in db.scalars(select(Zone).where(Zone.camera_id == camera.id)):
+            zone.points = [list(rotate_point(x, y, turns)) for x, y in zone.points]
+        camera.rotation = body.rotation
     if body.rtsp_url is not None:  # omit to keep the stored URL, "" to clear it
         camera.rtsp_url_encrypted = encrypt(body.rtsp_url) if body.rtsp_url else None
     db.commit()

@@ -108,8 +108,9 @@ export function ZoneEditor({
           : <polygon points={P.map((p) => p.join(",")).join(" ")} stroke={c} strokeWidth={2.5} fill={c} fillOpacity={0.18} strokeLinejoin="round" />}
         {arrow}
         {label && (
-          <text x={kind === "line" ? P[0][0] + 12 : mid[0]} y={kind === "line" ? P[0][1] - 12 : mid[1]}
-            textAnchor={kind === "line" ? "start" : "middle"} fontSize={13} fontWeight={600}
+          <text x={kind === "line" ? (P[0][0] > size.w / 2 ? P[0][0] - 12 : P[0][0] + 12) : mid[0]}
+            y={kind === "line" ? P[0][1] - 12 : mid[1]}
+            textAnchor={kind === "line" ? (P[0][0] > size.w / 2 ? "end" : "start") : "middle"} fontSize={13} fontWeight={600}
             fill="#fff" stroke="rgba(0,0,0,0.75)" strokeWidth={3} paintOrder="stroke">{label}</text>
         )}
         {P.map((p, i) => (

@@ -34,6 +34,7 @@ def config(device: Device = Depends(get_device), db: Session = Depends(get_db)):
                 id=c.id, name=c.name,
                 source=decrypt(c.rtsp_url_encrypted) if c.rtsp_url_encrypted else None,
                 subject=c.subject,
+                rotation=c.rotation,
                 birds=[BirdProfile(id=b.id, name=b.name, profile=b.profile) for b in birds if b.camera_id == c.id],
                 zones=[
                     ZoneConfig(id=z.id, kind=z.kind, name=z.name, points=z.points, settings=z.settings)

@@ -11,7 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from ..db import IS_SQLITE
-from ..models import Bird, BirdMinute, Camera, Device, DwellSample, Heatmap, IngestedBatch, MetricBucket, Zone, new_id
+from ..models import AudioMinute, Bird, BirdMinute, Camera, Device, DwellSample, Heatmap, IngestedBatch, MetricBucket, Zone, new_id
 from ..schemas.edge import HEATMAP_COLS, HEATMAP_ROWS, IngestResult, MetricsBatch
 
 MAX_FRAME_BYTES = 2_000_000
@@ -121,6 +121,22 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> tuple[list[
                   ("seen_s", "active_s", "rest_s", "distance", "bursts", "chases", "chased", "zones")},
         ))
 
+    audio_rows = {}
+    for a in batch.audio_minutes:
+        if a.camera_id not in camera_ids:
+            skipped += 1
+            continue
+        audio_rows[(a.camera_id, a.minute_start)] = dict(
+            id=new_id(), camera_id=a.camera_id, minute_start=a.minute_start, level_avg_db=a.level_avg_db,
+            level_peak_db=a.level_peak_db, floor_db=a.floor_db, loud_s=a.loud_s, calls=a.calls,
+        )
+    for chunk in _chunks(list(audio_rows.values())):
+        stmt = insert(AudioMinute).values(chunk)
+        db.execute(stmt.on_conflict_do_update(
+            index_elements=["camera_id", "minute_start"],
+            set_={k: getattr(stmt.excluded, k) for k in ("level_avg_db", "level_peak_db", "floor_db", "loud_s", "calls")},
+        ))
+
     now = datetime.now(timezone.utc)
     new_stills: list[str] = []
     for f in batch.reference_frames:
@@ -141,5 +157,5 @@ def apply_batch(db: Session, device: Device, batch: MetricsBatch) -> tuple[list[
     db.commit()
     return new_stills, IngestResult(
         duplicate=not first_time, buckets=len(rows), dwell_samples=dwell,
-        heatmaps=heatmaps, bird_minutes=len(bird_rows), skipped=skipped,
+        heatmaps=heatmaps, bird_minutes=len(bird_rows), audio_minutes=len(audio_rows), skipped=skipped,
     )

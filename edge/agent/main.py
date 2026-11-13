@@ -20,12 +20,14 @@ import threading
 import time
 from pathlib import Path
 
+from .audio import AudioReader
 from .buffer import Outbox
+from .speaker import SoundLibrary, Speakers
 from .contract import CameraConfig, EdgeConfig, MetricsBatch
 from .detector import BIRD, CAT, DOG, PERSON, YoloxDetector
 from .live import LiveHub, LiveServer
 from .pipeline import run_camera
-from .sources import file_frames, is_live, live_frames, video_duration
+from .sources import file_frames, is_live, live_frames, rotator, video_duration
 from .supervisor import Supervisor
 from .uplink import Uplink
 
@@ -40,6 +42,9 @@ def print_batch(batch: MetricsBatch) -> None:
         print(f"{d.ended_at:%H:%M:%S} dwell {d.zone_id:<12} {d.seconds:.1f}s")
     for h in batch.heatmaps:
         print(f"{h.hour_start:%H:%M} heatmap {h.camera_id} points={sum(map(sum, h.grid))}")
+    for a in batch.audio_minutes:
+        print(f"{a.minute_start:%H:%M} {a.camera_id} sound avg {a.level_avg_db} dB, peak {a.level_peak_db} dB, "
+              f"calls {a.calls}, loud {a.loud_s}s")
     for r in batch.reference_frames:
         print(f"reference frame {r.camera_id} ({len(r.jpeg_base64) * 3 // 4 // 1024} KiB)")
 
@@ -65,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--live-origins", default="http://localhost:3000,http://127.0.0.1:3000",
                    help="dashboard addresses allowed to read the live counts, comma separated")
     p.add_argument("--live-fps", type=float, default=15.0, help="maximum frame rate of the live video")
+    p.add_argument("--no-audio", action="store_true", help="do not read the cameras' microphones")
+    p.add_argument("--sounds-dir", default="sounds", help="folder for uploaded sounds and speaker settings")
     p.add_argument("--realtime-files", action="store_true",
                    help="play recorded files at their own speed (for demos of the live view)")
     p.add_argument("--log-file", help="also write the log to this file")
@@ -93,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
 
     overrides = dict(v.split("=", 1) for v in args.video)
     hub = LiveHub() if args.live_port else None
+    speakers = Speakers(SoundLibrary(args.sounds_dir))
+    if hub is not None:
+        hub.speakers = speakers
     live_server = None
     if hub is not None:
         try:
@@ -111,6 +121,17 @@ def main(argv: list[str] | None = None) -> int:
                 outbox.put(batch)
                 uplink.drain(outbox)
 
+    def start_audio(camera: CameraConfig, source: str, stop: threading.Event) -> None:
+        def minutes(recs):
+            handle(MetricsBatch(audio_minutes=recs))
+
+        AudioReader(
+            camera.id, source, stop, on_minutes=minutes,
+            on_pcm=(lambda pcm: hub.publish_pcm(camera.id, pcm)) if hub is not None else None,
+            on_state=(lambda st: hub.publish_audio_state(camera.id, st)) if hub is not None else None,
+            realtime_files=args.realtime_files,
+        ).start()
+
     def work(camera: CameraConfig, stop: threading.Event) -> None:
         source = overrides.get(camera.id, camera.source)
         if not source:
@@ -118,15 +139,21 @@ def main(argv: list[str] | None = None) -> int:
             return
         try:
             on_frame = (lambda f: hub.publish_frame(camera.id, f)) if hub is not None else None
+            speakers.configure(camera.id, source)
+            turn = rotator(camera.rotation)
             if is_live(source):
-                frames = live_frames(source, args.fps, stop, on_frame=on_frame)
+                frames = live_frames(source, args.fps, stop, on_frame=on_frame, transform=turn)
             else:
                 start = time.time() - video_duration(source) if args.end_now else time.time()
-                frames = file_frames(source, args.fps, start, stop, on_frame=on_frame, realtime=args.realtime_files)
+                frames = file_frames(source, args.fps, start, stop, on_frame=on_frame, realtime=args.realtime_files,
+                                     transform=turn)
             # one session per camera thread; bird cameras also look for cats, dogs and people
             classes = (BIRD, CAT, DOG, PERSON) if camera.subject == "birds" else (PERSON,)
             detector = YoloxDetector(args.model, classes=classes)
-            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds, hub=hub):
+            if not args.no_audio:
+                start_audio(camera, source, stop)
+            on_event = lambda kind, detail: speakers.on_bird_event(camera.id, kind, detail)  # noqa: E731
+            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds, hub=hub, on_event=on_event):
                 handle(batch)
         except Exception:
             log.exception("camera %s failed", camera.name)

@@ -29,6 +29,7 @@ ROUTES = [
     ("get", "/cameras/{camera}/birds", None),
     ("post", "/cameras/{camera}/birds", {"name": "Spy", "profile": [1.0] + [0.0] * 38}),
     ("get", "/cameras/{camera}/birds/report", None),
+    ("get", "/cameras/{camera}/sound/report", None),
     ("patch", "/birds/{bird}", {"name": "Hijacked"}),
     ("delete", "/birds/{bird}", None),
     ("patch", "/zones/{zone}", ZONE),

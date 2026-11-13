@@ -204,7 +204,8 @@ def _xml(text: str | None) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def probe(host: str, user: str, password: str, port: int = 80, client: httpx.Client | None = None) -> list[str]:
+def probe(host: str, user: str, password: str, port: int = 80, client: httpx.Client | None = None,
+          check_speaker: bool = False) -> list[str]:
     """Read-only: reports what the camera supports. Never moves it, never returns the password."""
     out: list[str] = []
     onvif = Onvif(host, user, password, port, client)
@@ -242,11 +243,24 @@ def probe(host: str, user: str, password: str, port: int = 80, client: httpx.Cli
     ok = any(line.startswith(("ONVIF pan/tilt: YES", "Dahua pan/tilt: YES")) for line in out)
     out.append("RESULT: pan/tilt can be controlled locally" if ok
                else "RESULT: no local pan/tilt control found")
+    if check_speaker:
+        out.extend(probe_speaker(host, user, password, port))
     return out
 
 
+def probe_speaker(host: str, user: str, password: str, port: int = 80) -> list[str]:
+    """Checks the camera accepts sound, by sending a quarter second of silence (nothing audible)."""
+    from .speaker import CameraLogin, DahuaSpeaker, SpeakerError
+
+    try:
+        DahuaSpeaker(CameraLogin(host, port, user, password)).play(b"\xd5" * 2000)  # A-law silence
+        return ["Speaker: YES, the camera accepted sound", "RESULT: talking and playing sounds should work"]
+    except SpeakerError as exc:
+        return [f"Speaker: not available ({exc})", "RESULT: the speaker cannot be used this way"]
+
+
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Check a camera's pan/tilt support (does not move it)")
+    p = argparse.ArgumentParser(description="Check a camera's pan/tilt and speaker support (does not move it)")
     sub = p.add_subparsers(dest="cmd", required=True)
     pr = sub.add_parser("probe")
     pr.add_argument("host")
@@ -254,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--port", type=int, default=80)
     args = p.parse_args(argv)
     password = getpass.getpass("Camera password (not shown): ")
-    for line in probe(args.host, args.user, password, args.port):
+    for line in probe(args.host, args.user, password, args.port, check_speaker=True):
         print(line)
     return 0
 

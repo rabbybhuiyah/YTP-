@@ -13,7 +13,66 @@ export type LiveCamera = {
   name: string; people: number; detect_fps: number; updated: number; zones?: Record<string, LiveZone>;
   // bird mode
   birds?: Record<string, LiveBird>; tracks?: LiveTrack[]; intruders?: Record<string, number>;
+  audio?: LiveAudio | null;
+  speaker?: { speaking: boolean; last_event: { kind: string; detail: string; time: number } | null } | null;
 };
+export type LiveAudio = { level_db: number; floor_db: number | null; loud: boolean; calls_minute: number; calls_total: number };
+export type Sound = { id: string; name: string; seconds: number };
+export type AutoResponse = { enabled: boolean; sound_id: string | null; on_panic: boolean; on_fight: boolean; min_interval_min: number };
+
+/** Calls the agent on this computer (speaker, sounds). */
+export async function agent<T>(path: string, init?: { method?: string; body?: BodyInit; json?: unknown }): Promise<T> {
+  const res = await fetch(`${LIVE_URL}${path}`, {
+    method: init?.method ?? "GET",
+    body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
+    headers: init?.json !== undefined ? { "Content-Type": "application/json" } : undefined,
+  }).catch(() => { throw new Error("The agent on this computer is not reachable"); });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as { detail?: string }).detail ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+/** Plays the camera's live sound. Returns a function that stops it. */
+export async function listen(cameraId: string, onEnd: (error?: string) => void): Promise<() => void> {
+  const ctx = new AudioContext();
+  const abort = new AbortController();
+  const res = await fetch(`${LIVE_URL}/cameras/${cameraId}/audio.pcm`, { signal: abort.signal });
+  if (!res.ok || !res.body) {
+    await ctx.close();
+    throw new Error(res.status === 404 ? "No sound from this camera" : `Could not listen (${res.status})`);
+  }
+  const rate = Number(res.headers.get("X-Sample-Rate") ?? 16000);
+  const reader = res.body.getReader();
+  let playAt = 0;
+  let carry: Uint8Array | null = null;
+  (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        let bytes = value;
+        if (carry) { const b = new Uint8Array(carry.length + bytes.length); b.set(carry); b.set(bytes, carry.length); bytes = b; carry = null; }
+        if (bytes.length % 2) { carry = bytes.slice(-1); bytes = bytes.slice(0, -1); }
+        const samples = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2);
+        if (!samples.length) continue;
+        const buffer = ctx.createBuffer(1, samples.length, rate);
+        const ch = buffer.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) ch[i] = samples[i] / 32768;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+        // keep about a quarter second of sound queued; if we fall behind, skip ahead
+        if (playAt < ctx.currentTime + 0.05 || playAt > ctx.currentTime + 1.0) playAt = ctx.currentTime + 0.25;
+        src.start(playAt);
+        playAt += buffer.duration;
+      }
+      onEnd();
+    } catch (e) {
+      if (!abort.signal.aborted) onEnd((e as Error).message);
+    }
+  })();
+  return () => { abort.abort(); void ctx.close(); };
+}
 export type LiveState = { time: number; cameras: Record<string, LiveCamera> };
 
 export const liveVideoUrl = (cameraId: string) => `${LIVE_URL}/cameras/${cameraId}/live.mjpg`;

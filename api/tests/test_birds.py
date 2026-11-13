@@ -116,3 +116,20 @@ def test_old_sqlite_file_gets_the_new_column(tmp_path):
     finally:
         db_module.engine.dispose()
         db_module.engine = original
+
+
+def test_rotation_turns_the_zones_with_the_picture(acme):
+    cam = f"/cameras/{acme.camera['id']}"
+    line = acme.line  # (0.1, 0.5) -> (0.9, 0.5)
+    out = acme.client.patch(cam, json={"name": "Cage", "rotation": 180}).json()
+    assert out["rotation"] == 180
+    zones = {z["id"]: z for z in acme.client.get(f"{cam}/zones").json()}
+    assert zones[line["id"]]["points"] == [[0.9, 0.5], [0.1, 0.5]]  # upside down: both ends swap sides
+    acme.client.patch(cam, json={"name": "Cage", "rotation": 270})  # one more quarter turn
+    zones = {z["id"]: z for z in acme.client.get(f"{cam}/zones").json()}
+    assert zones[line["id"]]["points"] == [[0.5, 0.9], [0.5, 0.1]]
+    acme.client.patch(cam, json={"name": "Cage", "rotation": 0})  # back to the start
+    zones = {z["id"]: z for z in acme.client.get(f"{cam}/zones").json()}
+    assert zones[line["id"]]["points"] == [[0.1, 0.5], [0.9, 0.5]]
+    assert acme.client.get("/edge/v1/config", headers=acme.edge).json()["cameras"][0]["rotation"] == 0
+    assert acme.client.patch(cam, json={"name": "Cage", "rotation": 45}).status_code == 422

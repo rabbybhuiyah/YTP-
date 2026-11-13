@@ -1,6 +1,6 @@
 export type Me = { user_id: string; email: string; org_id: string; org_name: string; role: string };
 export type Store = { id: string; name: string; timezone: string };
-export type Camera = { id: string; store_id: string; name: string; has_stream_url: boolean; has_reference_frame: boolean; reference_frame_at: string | null; subject: "people" | "birds" };
+export type Camera = { id: string; store_id: string; name: string; has_stream_url: boolean; has_reference_frame: boolean; reference_frame_at: string | null; subject: "people" | "birds"; rotation: 0 | 90 | 180 | 270 };
 export type ZoneKind = "line" | "area" | "queue";
 export type Pt = [number, number];
 export type Zone = { id: string; camera_id: string; kind: ZoneKind; name: string; points: Pt[]; settings: Record<string, unknown> };
@@ -26,6 +26,11 @@ export type BirdStats = {
 };
 export type BirdReport = {
   start: string; end: string; birds: BirdStats[]; most_naughty: string | null; most_calm: string | null; min_minutes: number;
+};
+export type SoundReport = {
+  start: string; end: string; has_sound: boolean; calls: number; loud_minutes: number; baseline_days: number;
+  hours: { t: string; calls: number; level_avg_db: number; level_peak_db: number }[];
+  unusual: { start: string; end: string; kind: "noisy" | "loud" | "quiet"; detail: string }[];
 };
 export type Heatmap = { rows: number; cols: number; grid: number[][]; max: number };
 

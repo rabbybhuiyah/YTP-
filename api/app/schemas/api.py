@@ -56,6 +56,7 @@ class CameraIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     rtsp_url: str | None = Field(default=None, max_length=1000)
     subject: Literal["people", "birds"] | None = None  # omit to keep the current one
+    rotation: Literal[0, 90, 180, 270] | None = None    # omit to keep the current one
 
 
 class CameraOut(BaseModel):
@@ -66,6 +67,7 @@ class CameraOut(BaseModel):
     has_reference_frame: bool
     reference_frame_at: datetime | None = None
     subject: str = "people"
+    rotation: int = 0
 
 
 class ZoneIn(BaseModel):
@@ -192,6 +194,31 @@ class BirdReport(BaseModel):
     most_naughty: str | None
     most_calm: str | None
     min_minutes: float
+
+
+class SoundPoint(BaseModel):
+    t: datetime
+    calls: int
+    level_avg_db: float
+    level_peak_db: float
+
+
+class SoundEvent(BaseModel):
+    start: datetime
+    end: datetime
+    kind: Literal["noisy", "loud", "quiet"]
+    detail: str
+
+
+class SoundReport(BaseModel):
+    start: datetime
+    end: datetime
+    has_sound: bool
+    calls: int
+    loud_minutes: float
+    hours: list[SoundPoint]
+    unusual: list[SoundEvent]
+    baseline_days: int  # days of history the "usual" is based on
 
 
 class Stat(BaseModel):

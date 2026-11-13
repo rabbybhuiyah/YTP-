@@ -29,6 +29,11 @@ CHASE_DISTANCE = 3.0   # body lengths between the two birds
 BURST_COOLDOWN = 1.0   # seconds before the same bird can burst again
 CHASE_COOLDOWN = 3.0
 MAX_GAP = 1.0          # longer gaps between frames are not counted as movement
+PANIC_WINDOW = 2.0      # seconds in which most birds burst at once
+PANIC_COOLDOWN = 30.0
+FIGHT_CHASES = 3        # chases between the same two birds within FIGHT_WINDOW
+FIGHT_WINDOW = 60.0
+FIGHT_COOLDOWN = 60.0
 MATCH_THRESHOLD = 0.45  # colour distance above which a track is "unknown"
 STICKINESS = 0.1        # a track keeps its bird unless another fits clearly better
 
@@ -160,6 +165,11 @@ class BirdActivity:
         self._minute_start: int | None = None
         self._last_chase: dict[tuple[str, str], float] = {}
         self.today: dict[str, _Minute] = {}  # since the agent started, for the live view
+        self.events: list[tuple[str, str]] = []  # (kind, detail) not yet collected
+        self._last_panic = -1e9
+        self._pair_chases: dict[frozenset, list[float]] = {}
+        self._last_fight: dict[frozenset, float] = {}
+        self.names: dict[str, str] = {}
 
     def update(self, birds: dict[str, Track], ts: float) -> list[BirdMinute]:
         """`birds` maps bird id -> its track in this frame. Returns minutes that closed."""
@@ -203,8 +213,21 @@ class BirdActivity:
             else:
                 self._state[bird_id] = _State(x=cx, y=cy, ts=ts, size=size, last_burst=st.last_burst if st else -1e9)
         self._chases(birds, ts)
+        self._panic(birds, ts)
         return closed
 
+    def take_events(self) -> list[tuple[str, str]]:
+        out, self.events = self.events, []
+        return out
+
+    def _panic(self, birds: dict[str, Track], ts: float) -> None:
+        here = [b for b in birds if b in self._state]
+        if len(here) < 2 or ts - self._last_panic < PANIC_COOLDOWN:
+            return
+        bursting = [b for b in here if ts - self._state[b].last_burst <= PANIC_WINDOW]
+        if len(bursting) >= max(2, math.ceil(0.6 * len(here))):
+            self._last_panic = ts
+            self.events.append(("panic", f"{len(bursting)} of {len(here)} birds darting or flapping at once"))
     def _chases(self, birds: dict[str, Track], ts: float) -> None:
         here = [b for b in birds if b in self._state and self._state[b].ts == ts]
         for a in here:
@@ -222,6 +245,13 @@ class BirdActivity:
                 toward = (sa.vx * dx + sa.vy * dy) / (math.hypot(sa.vx, sa.vy) * math.hypot(dx, dy) + 1e-9)
                 if toward > 0.7 and ts - self._last_chase.get((a, b), -1e9) > CHASE_COOLDOWN:
                     self._last_chase[(a, b)] = ts
+                    pair = frozenset((a, b))
+                    recent = [t for t in self._pair_chases.get(pair, []) if ts - t <= FIGHT_WINDOW] + [ts]
+                    self._pair_chases[pair] = recent
+                    if len(recent) >= FIGHT_CHASES and ts - self._last_fight.get(pair, -1e9) > FIGHT_COOLDOWN:
+                        self._last_fight[pair] = ts
+                        who = " and ".join(self.names.get(x, "a bird") for x in sorted(pair))
+                        self.events.append(("fight", f"{who} chased each other {len(recent)} times in a minute"))
                     for acc_a, acc_b in ((self._minute.setdefault(a, _Minute()), self._minute.setdefault(b, _Minute())),
                                          (self.today.setdefault(a, _Minute()), self.today.setdefault(b, _Minute()))):
                         acc_a.chases += 1

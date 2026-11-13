@@ -113,6 +113,8 @@ class Camera(Base):
     reference_frame_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # What the camera watches: "people" (counting, queues) or "birds" (per-bird behaviour)
     subject: Mapped[str] = mapped_column(String(10), default="people", server_default="people")
+    # Degrees clockwise the picture is turned before analysis (e.g. 180 for a ceiling mount)
+    rotation: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = created()
 
 
@@ -217,3 +219,18 @@ class BirdMinute(Base):
     chases: Mapped[int] = mapped_column(Integer)
     chased: Mapped[int] = mapped_column(Integer)
     zones: Mapped[dict] = mapped_column(Json, default=dict)  # zone id -> seconds
+
+
+class AudioMinute(Base):
+    """One minute of sound from a camera's microphone."""
+
+    __tablename__ = "audio_minutes"
+    __table_args__ = (UniqueConstraint("camera_id", "minute_start", name="uq_audio_minute"),)
+    id: Mapped[str] = pk()
+    camera_id: Mapped[str] = fk("cameras.id")
+    minute_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    level_avg_db: Mapped[float] = mapped_column(Float)
+    level_peak_db: Mapped[float] = mapped_column(Float)
+    floor_db: Mapped[float] = mapped_column(Float)
+    loud_s: Mapped[float] = mapped_column(Float)
+    calls: Mapped[int] = mapped_column(Integer)

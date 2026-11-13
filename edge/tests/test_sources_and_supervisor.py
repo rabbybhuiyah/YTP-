@@ -95,3 +95,48 @@ def test_still_image_is_sent_at_start_and_then_every_interval():
     batches = list(run_camera(CameraConfig(id="c", name="Cam"), frames, NoPeople(), fps=0.1, frame_every=300))
     stills = [r for b in batches for r in b.reference_frames]
     assert len(stills) == 3  # at 0 s, 300 s and 600 s
+
+
+def test_rotation_turns_frames_clockwise():
+    import numpy as np
+
+    from agent.sources import rotator
+
+    frame = np.zeros((2, 3), dtype=np.uint8)
+    frame[0, 0] = 255  # top-left corner
+    assert rotator(0) is None
+    assert rotator(180)(frame)[1, 2] == 255          # ends up bottom-right
+    turned = rotator(90)(frame)
+    assert turned.shape == (3, 2) and turned[0, 1] == 255  # quarter turn clockwise: top-right
+
+
+def test_reader_applies_the_rotation_before_everything_else():
+    import numpy as np
+
+    from agent.sources import LatestFrameReader, rotator
+
+    class OneFrame:
+        def __init__(self):
+            self.sent = False
+
+        def isOpened(self):
+            return True
+
+        def read(self):
+            if self.sent:
+                return False, None
+            self.sent = True
+            f = np.zeros((2, 3, 3), dtype=np.uint8)
+            f[0, 0] = 255
+            return True, f
+
+        def release(self):
+            pass
+
+    stop = threading.Event()
+    seen_live = []
+    reader = LatestFrameReader("rtsp://x", stop, on_frame=seen_live.append, reconnect_delay=60,
+                               opener=lambda s: OneFrame(), transform=rotator(180))
+    frame, _ = next(reader.frames(target_fps=0))
+    stop.set()
+    assert frame[1, 2, 0] == 255 and seen_live[0][1, 2, 0] == 255

@@ -45,6 +45,7 @@ def run_camera(
     fps: float,
     frame_every: float = 300.0,
     hub=None,
+    on_event=None,
 ) -> Iterator[MetricsBatch]:
     """Yields a batch each time a minute closes, and a final one when frames end.
 
@@ -58,6 +59,8 @@ def run_camera(
     identifier = BirdIdentifier(camera.birds) if birds_mode else None
     activity = BirdActivity(camera.id, camera.zones) if birds_mode else None
     names = {b.id: b.name for b in camera.birds}
+    if activity is not None:
+        activity.names = names
     intruder_names = {PERSON: "person", CAT: "cat", DOG: "dog"}
     last_ts: float | None = None
     last_still: float | None = None
@@ -79,6 +82,10 @@ def run_camera(
             by_bird = {matches[t.id][0]: t for t in tracks if matches[t.id][0]}
             batch = aggregator.update(tracks, ts)
             batch.bird_minutes.extend(activity.update(by_bird, ts))
+            for kind, detail in activity.take_events():
+                log.info("%s on %s: %s", kind, camera.name, detail)
+                if on_event is not None:
+                    on_event(kind, detail)
             intruders: dict[str, int] = {}
             if cls is not None:
                 for c in boxes[cls != BIRD][:, 5].astype(int):

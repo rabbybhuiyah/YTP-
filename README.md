@@ -51,6 +51,28 @@ naughty** and the **calmest** bird for today, 7 or 30 days. A bird needs to be s
 10 minutes in the period to be ranked. Thresholds are set for small cage birds such as
 budgies, lovebirds and finches.
 
+**Upside-down picture.** For a camera mounted on a ceiling, either turn on the image
+flip in the camera's own app (for IMOU: device settings → Image flip), or press
+**↻ Rotate** on the camera's page (twice for 180°). Rotate turns the picture for
+detection, zones, stills and the live view, and turns existing zones with it. Use one
+or the other, not both.
+
+**Microphone.** If the camera sends sound (turn on audio in the camera's app), the
+camera page shows a live loudness meter, **Listen live**, calls (chirps and squawks)
+per hour, and, after about three days, unusual noise, sudden loud sounds and unusual
+silence compared with what is normal for that hour. Sound is analysed on this PC; only
+per-minute numbers are stored.
+
+**Speaker.** On the camera page: **Hold to talk** (your voice is recorded in the
+browser and sent when you let go), **Your sounds** (add MP3, WAV, M4A and similar files
+up to 2 minutes and play them), and for bird cameras an **Automatic response** that
+plays a chosen sound when the birds panic or two of them fight, at most once every
+10 minutes by default. It uses the camera's web interface (IMOU/Dahua), logging in with
+the same user and password as the video. To check that your camera accepts sound and
+movement commands, run from the `edge` folder:
+`..\.venv\Scripts\python.exe -m agent.ptz probe CAMERA_IP` (it plays only silence and
+does not move the camera).
+
 **Live view.** While the agent runs, the camera page plays the camera live (well under
 a second behind) with a box and ID on each detected person, and Overview shows live
 counts that update several times a second. Both come straight from the agent on

@@ -207,7 +207,7 @@ try {
     $ErrorActionPreference = "Continue"
     try {
         & $VenvPython -m agent.main --api "http://127.0.0.1:8000" --token $info.token --fps 10 `
-            --outbox (Join-Path $Data "outbox.sqlite") --log-file $agentLog
+            --outbox (Join-Path $Data "outbox.sqlite") --log-file $agentLog --sounds-dir (Join-Path $Data "sounds")
         $agentExit = $LASTEXITCODE
     } finally {
         Pop-Location
