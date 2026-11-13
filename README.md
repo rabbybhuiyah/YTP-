@@ -73,6 +73,16 @@ movement commands, run from the `edge` folder:
 `..\.venv\Scripts\python.exe -m agent.ptz probe CAMERA_IP` (it plays only silence and
 does not move the camera).
 
+**Auto-follow (pan/tilt cameras).** On the camera page, **Follow the birds** (or
+people) turns the camera so they stay near the middle of the picture: all birds or one
+you choose. It does not move while they are near the middle, and stops when they are
+out of sight for two seconds. While the camera turns, activity, area times and the
+heatmap pause, because everything in the picture shifts. Hold the arrows to steer by
+hand; if the camera goes the wrong way, switch on **Reverse directions**. Steering uses
+ONVIF if the camera offers it, otherwise the IMOU/Dahua web interface; the camera check
+above tells you whether either works. The setting is kept in `data\sounds\follow.json`
+and resumes when the agent restarts.
+
 **Live view.** While the agent runs, the camera page plays the camera live (well under
 a second behind) with a box and ID on each detected person, and Overview shows live
 counts that update several times a second. Both come straight from the agent on

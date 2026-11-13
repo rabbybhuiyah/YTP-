@@ -46,6 +46,7 @@ def run_camera(
     frame_every: float = 300.0,
     hub=None,
     on_event=None,
+    follower=None,
 ) -> Iterator[MetricsBatch]:
     """Yields a batch each time a minute closes, and a final one when frames end.
 
@@ -76,12 +77,19 @@ def run_camera(
         main = boxes if cls is None else boxes[cls == (BIRD if birds_mode else PERSON)]
         tracks = tracker.update(main, w, h)
         state = aggregator.live_state()
+        # While a following camera turns, the picture shifts: keep watching, but do not measure.
+        paused = follower is not None and follower.paused()
         if birds_mode:
             matches = identifier.update(frame, tracks)
             tracks = [replace(t, label=names.get(matches[t.id][0])) for t in tracks]
             by_bird = {matches[t.id][0]: t for t in tracks if matches[t.id][0]}
-            batch = aggregator.update(tracks, ts)
-            batch.bird_minutes.extend(activity.update(by_bird, ts))
+            if follower is not None:
+                follower.update(tracks, {t.id: matches[t.id][0] for t in tracks})
+            if paused:
+                batch = MetricsBatch()
+            else:
+                batch = aggregator.update(tracks, ts)
+                batch.bird_minutes.extend(activity.update(by_bird, ts))
             for kind, detail in activity.take_events():
                 log.info("%s on %s: %s", kind, camera.name, detail)
                 if on_event is not None:
@@ -102,7 +110,9 @@ def run_camera(
                 "intruders": intruders,
             }
         else:
-            batch = aggregator.update(tracks, ts)
+            if follower is not None:
+                follower.update(tracks)
+            batch = MetricsBatch() if paused else aggregator.update(tracks, ts)
             state = aggregator.live_state()
         if hub is not None:
             now = time.monotonic()

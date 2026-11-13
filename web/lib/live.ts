@@ -15,6 +15,11 @@ export type LiveCamera = {
   birds?: Record<string, LiveBird>; tracks?: LiveTrack[]; intruders?: Record<string, number>;
   audio?: LiveAudio | null;
   speaker?: { speaking: boolean; last_event: { kind: string; detail: string; time: number } | null } | null;
+  follow?: FollowState | null;
+};
+export type FollowState = {
+  enabled: boolean; target: string | null; reverse: boolean;
+  moving: boolean; paused: boolean; method: string | null; error: string | null;
 };
 export type LiveAudio = { level_db: number; floor_db: number | null; loud: boolean; calls_minute: number; calls_total: number };
 export type Sound = { id: string; name: string; seconds: number };

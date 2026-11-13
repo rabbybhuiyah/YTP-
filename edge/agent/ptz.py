@@ -199,6 +199,39 @@ class DahuaHttp:
         if r.status_code != 200:
             raise PtzError(f"HTTP {r.status_code}")
 
+    _moving: str | None = None
+
+    def move(self, pan: float, tilt: float) -> None:
+        """Starts moving; pan/tilt in -1..1 (right and up are positive). Speeds map to Dahua's 1..8."""
+        horizontal = "Right" if pan > 0.05 else "Left" if pan < -0.05 else ""
+        vertical = "Up" if tilt > 0.05 else "Down" if tilt < -0.05 else ""
+        if not horizontal and not vertical:
+            self.stop()
+            return
+        code = f"{horizontal}{vertical}" if horizontal and vertical else horizontal or vertical
+        hs = max(1, min(8, round(abs(pan) * 8)))
+        vs = max(1, min(8, round(abs(tilt) * 8)))
+        if code in ("Left", "Right"):
+            args = f"arg1=0&arg2={hs}&arg3=0"
+        elif code in ("Up", "Down"):
+            args = f"arg1=0&arg2={vs}&arg3=0"
+        else:  # diagonal: vertical speed, then horizontal speed
+            args = f"arg1={vs}&arg2={hs}&arg3=0"
+        if self._moving and self._moving != code:
+            self.stop()
+        r = self.get(f"/cgi-bin/ptz.cgi?action=start&channel=1&code={code}&{args}")
+        if r.status_code != 200:
+            raise PtzError(f"HTTP {r.status_code}")
+        self._moving = code
+
+    def stop(self) -> None:
+        if not self._moving:
+            return
+        r = self.get(f"/cgi-bin/ptz.cgi?action=stop&channel=1&code={self._moving}&arg1=0&arg2=0&arg3=0")
+        self._moving = None
+        if r.status_code != 200:
+            raise PtzError(f"HTTP {r.status_code}")
+
 
 def _xml(text: str | None) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")

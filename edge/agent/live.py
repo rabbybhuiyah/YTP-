@@ -8,6 +8,8 @@
     POST /cameras/{camera_id}/play       {"sound": id} plays a saved sound
     GET /sounds, POST /sounds?name=..., DELETE /sounds/{id}
     GET /auto-response, PUT /auto-response
+    GET /cameras/{camera_id}/follow, PUT /cameras/{camera_id}/follow   auto-follow settings
+    POST /cameras/{camera_id}/ptz        {"pan": -1..1, "tilt": -1..1}; both 0 stops
 
 Requests that change something are accepted only from the dashboard's own
 addresses (checked on the Origin header), so other websites cannot use them.
@@ -53,6 +55,8 @@ class LiveHub:
 
     def __init__(self, max_width: int = 960, jpeg_quality: int = 75):
         self.speakers = None  # agent.speaker.Speakers, when the speaker is available
+        self.followers: dict = {}  # camera id -> agent.follow.Follower, for steerable cameras
+        self.save_follow = None    # callable(camera_id, settings)
         self._cams: dict[str, _Camera] = {}
         self._cond = threading.Condition()
         self.max_width = max_width
@@ -137,7 +141,8 @@ class LiveHub:
                       "updated": c.updated, **c.state, "audio": c.audio,
                       "speaker": None if self.speakers is None else {
                           "speaking": self.speakers.speaking(cid),
-                          "last_event": self.speakers.last_event.get(cid)}}
+                          "last_event": self.speakers.last_event.get(cid)},
+                      "follow": self.followers[cid].state() if cid in self.followers else None}
                 for cid, c in self._cams.items()
             }
 
@@ -239,6 +244,23 @@ class _Handler(BaseHTTPRequestHandler):
             if body is not None:
                 sound = (json.loads(body or b"{}") or {}).get("sound", "")
                 self._speaker_call(lambda s: (s.play_async(parts[1], s.library.get(sound), "play"), (202, {"ok": True}))[1])
+        elif len(parts) == 3 and parts[0] == "cameras" and parts[2] == "ptz":
+            body = self._body(200)
+            if body is not None:
+                follower = self.hub.followers.get(parts[1])
+                if follower is None:
+                    self._json(409, {"detail": "This camera cannot be steered from this computer"})
+                    return
+                try:
+                    want = json.loads(body)
+                    pan = max(-1.0, min(1.0, float(want.get("pan", 0))))
+                    tilt = max(-1.0, min(1.0, float(want.get("tilt", 0))))
+                    follower.manual(pan, tilt)
+                    self._json(200, follower.state())
+                except (ValueError, TypeError, AttributeError):
+                    self._json(422, {"detail": "pan and tilt must be numbers"})
+                except Exception as exc:  # noqa: BLE001 (camera refused or unreachable)
+                    self._json(409, {"detail": str(exc)})
         elif parts == ["sounds"]:
             body = self._body(MAX_UPLOAD)
             if body is not None:
@@ -253,6 +275,28 @@ class _Handler(BaseHTTPRequestHandler):
         from .speaker import AutoResponse
 
         if not self._allowed():
+            return
+        path_parts = self.path.split("?")[0].strip("/").split("/")
+        if len(path_parts) == 3 and path_parts[0] == "cameras" and path_parts[2] == "follow":
+            from .follow import FollowSettings
+
+            follower = self.hub.followers.get(path_parts[1])
+            body = self._body(1000)
+            if body is None:
+                return
+            if follower is None:
+                self._json(409, {"detail": "This camera cannot be steered from this computer"})
+                return
+            try:
+                settings = FollowSettings(**json.loads(body))
+            except (TypeError, ValueError):
+                self._json(422, {"detail": "Invalid settings"})
+                return
+            follower.error = None
+            follower.settings = settings
+            if self.hub.save_follow is not None:
+                self.hub.save_follow(path_parts[1], settings)
+            self._json(200, follower.state())
             return
         if self.path.split("?")[0] != "/auto-response":
             self._json(404, {"detail": "Not found"})

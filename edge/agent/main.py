@@ -22,7 +22,8 @@ from pathlib import Path
 
 from .audio import AudioReader
 from .buffer import Outbox
-from .speaker import SoundLibrary, Speakers
+from .follow import Controller, FollowSettings, Follower, FollowStore
+from .speaker import CameraLogin, SoundLibrary, Speakers
 from .contract import CameraConfig, EdgeConfig, MetricsBatch
 from .detector import BIRD, CAT, DOG, PERSON, YoloxDetector
 from .live import LiveHub, LiveServer
@@ -101,8 +102,10 @@ def main(argv: list[str] | None = None) -> int:
     overrides = dict(v.split("=", 1) for v in args.video)
     hub = LiveHub() if args.live_port else None
     speakers = Speakers(SoundLibrary(args.sounds_dir))
+    follow_store = FollowStore(args.sounds_dir)
     if hub is not None:
         hub.speakers = speakers
+        hub.save_follow = follow_store.save
     live_server = None
     if hub is not None:
         try:
@@ -137,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         if not source:
             log.warning("camera %s has no source, skipping", camera.name)
             return
+        follower = None
         try:
             on_frame = (lambda f: hub.publish_frame(camera.id, f)) if hub is not None else None
             speakers.configure(camera.id, source)
@@ -153,14 +157,26 @@ def main(argv: list[str] | None = None) -> int:
             if not args.no_audio:
                 start_audio(camera, source, stop)
             on_event = lambda kind, detail: speakers.on_bird_event(camera.id, kind, detail)  # noqa: E731
-            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds, hub=hub, on_event=on_event):
+            follower = None
+            login = CameraLogin.from_source(source)
+            if login is not None:
+                follower = Follower(Controller(login), rotation=camera.rotation)
+                follower.settings = follow_store.load().get(camera.id, FollowSettings())
+                if hub is not None:
+                    hub.followers[camera.id] = follower
+            for batch in run_camera(camera, frames, detector, args.fps, args.frame_seconds, hub=hub,
+                                    on_event=on_event, follower=follower):
                 handle(batch)
         except Exception:
             log.exception("camera %s failed", camera.name)
             return
         finally:
+            if follower is not None:
+                follower.settings.enabled = False  # leave the camera still when this worker stops
+                follower.update([])
             if hub is not None:
                 hub.forget(camera.id)
+                hub.followers.pop(camera.id, None)
         log.info("camera %s finished", camera.name)
 
     # Connected with no local overrides: run until interrupted and follow

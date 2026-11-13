@@ -1,6 +1,7 @@
 "use client";
 import { useParams } from "next/navigation";
 import { BirdsPanel } from "@/components/BirdsPanel";
+import { FollowPanel } from "@/components/FollowPanel";
 import { SoundPanel } from "@/components/SoundPanel";
 import { SpeakerPanel } from "@/components/SpeakerPanel";
 import { useMemo, useState } from "react";
@@ -119,6 +120,9 @@ export default function CameraPage() {
       {birdsMode && camera.data && (
         <BirdsPanel cameraId={cameraId} timeZone={store.data?.timezone ?? "UTC"} canEdit={canEdit}
           live={liveOn ? liveCam : undefined} picked={picked} onClearPick={() => setPicked(null)} />
+      )}
+      {camera.data && (
+        <FollowPanel cameraId={cameraId} follow={liveCam?.follow} birdsMode={birdsMode} canEdit={canEdit} />
       )}
       {camera.data && (
         <SoundPanel cameraId={cameraId} timeZone={store.data?.timezone ?? "UTC"} audio={liveCam?.audio} liveAvailable={!!liveCam} />
