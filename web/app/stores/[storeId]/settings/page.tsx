@@ -96,7 +96,7 @@ export default function Settings() {
                 <input id="cname" required value={cam.name} onChange={(e) => setCam({ ...cam, name: e.target.value })} placeholder="Entrance" />
               </div>
               <div className="field">
-                <label htmlFor="curl">Stream address (RTSP), as reachable from the store’s device</label>
+                <label htmlFor="curl">Stream address (RTSP) as reachable from the store’s device, or webcam:0 for a camera plugged into it</label>
                 <input id="curl" value={cam.rtsp_url} onChange={(e) => setCam({ ...cam, rtsp_url: e.target.value })} placeholder="rtsp://user:password@192.168.1.20/stream1" autoComplete="off" />
               </div>
               <button>Add camera</button>
@@ -108,7 +108,7 @@ export default function Settings() {
         <div className="card" style={{ gridColumn: "1 / -1" }}>
           <h2>Edge devices</h2>
           <p className="small muted" style={{ margin: "4px 0 10px" }}>
-            The computer in the store that watches the cameras. Video is analysed there and never uploaded; only counts are sent.
+            The computer in the store that watches the cameras. Video is analysed there and never uploaded; only counts and a blurred still every few minutes are sent. A camera’s still goes to Google only if you switch on scene description for it.
           </p>
           {devices.data && devices.data.length > 0 && (
             <table>

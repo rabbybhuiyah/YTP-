@@ -9,3 +9,4 @@ email-validator
 numpy
 httpx
 pytest
+google-cloud-vision

@@ -10,3 +10,4 @@ edge/samples/*.avi
 *.sqlite-*
 .env
 .pytest_cache/
+data/

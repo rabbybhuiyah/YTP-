@@ -1,6 +1,6 @@
 export type Me = { user_id: string; email: string; org_id: string; org_name: string; role: string };
 export type Store = { id: string; name: string; timezone: string };
-export type Camera = { id: string; store_id: string; name: string; has_stream_url: boolean; has_reference_frame: boolean };
+export type Camera = { id: string; store_id: string; name: string; has_stream_url: boolean; has_reference_frame: boolean; reference_frame_at: string | null; subject: "people" | "birds"; rotation: 0 | 90 | 180 | 270 };
 export type ZoneKind = "line" | "area" | "queue";
 export type Pt = [number, number];
 export type Zone = { id: string; camera_id: string; kind: ZoneKind; name: string; points: Pt[]; settings: Record<string, unknown> };
@@ -12,6 +12,26 @@ export type Summary = {
 };
 export type SeriesPoint = { t: string; value: number | null };
 export type Series = { metric: string; granularity: "minute" | "hour" | "day"; points: SeriesPoint[] };
+export type VisionObject = { name: string; score: number; box: [number, number, number, number] };
+export type Vision = {
+  configured: boolean; enabled: boolean; interval_minutes: number;
+  latest: { analysed_at: string; labels: { name: string; score: number }[]; objects: VisionObject[]; error: string | null } | null;
+};
+export type Bird = { id: string; camera_id: string; name: string; colour: string };
+export type BirdStats = {
+  bird: Bird; seen_minutes: number; active_pct: number; rest_pct: number;
+  bursts_per_hour: number; chases_per_hour: number; chased_per_hour: number; distance_per_hour: number;
+  naughty_score: number; calm_score: number; zones: Record<string, number>;
+  hours: { t: string; active_pct: number; bursts: number }[];
+};
+export type BirdReport = {
+  start: string; end: string; birds: BirdStats[]; most_naughty: string | null; most_calm: string | null; min_minutes: number;
+};
+export type SoundReport = {
+  start: string; end: string; has_sound: boolean; calls: number; loud_minutes: number; baseline_days: number;
+  hours: { t: string; calls: number; level_avg_db: number; level_peak_db: number }[];
+  unusual: { start: string; end: string; kind: "noisy" | "loud" | "quiet"; detail: string }[];
+};
 export type Heatmap = { rows: number; cols: number; grid: number[][]; max: number };
 
 export class ApiError extends Error {
@@ -45,4 +65,6 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export const frameUrl = (cameraId: string) => `/api/cameras/${cameraId}/reference-frame`;
+// The version in the query string makes the browser fetch a new still when one arrives.
+export const frameUrl = (cameraId: string, version?: string | null) =>
+  `/api/cameras/${cameraId}/reference-frame${version ? `?v=${encodeURIComponent(version)}` : ""}`;

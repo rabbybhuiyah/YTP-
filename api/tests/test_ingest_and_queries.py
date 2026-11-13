@@ -151,3 +151,11 @@ def test_zone_validation(acme):
     assert acme.client.post(z, json={"kind": "area", "name": "a", "points": [[0, 0], [1, 1]]}).status_code == 422
     assert acme.client.post(z, json={"kind": "line", "name": "a", "points": [[0, 0], [1, 1.5]]}).status_code == 422
     assert acme.client.post("/stores", json={"name": "s", "timezone": "Mars/Olympus"}).status_code == 422
+
+
+def test_camera_reports_when_its_still_was_taken(acme):
+    assert acme.client.get(f"/cameras/{acme.camera['id']}").json()["reference_frame_at"] is None
+    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 100
+    push(acme, batch_id="batch-0001", reference_frames=[
+        {"camera_id": acme.camera["id"], "jpeg_base64": base64.b64encode(jpeg).decode()}])
+    assert acme.client.get(f"/cameras/{acme.camera['id']}").json()["reference_frame_at"] is not None

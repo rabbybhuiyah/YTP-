@@ -3,8 +3,9 @@ import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Shell } from "@/components/Shell";
 import { SeriesTable, TimeChart } from "@/components/TimeChart";
-import type { Series, Stat, Store, Summary } from "@/lib/api";
+import type { Camera, Series, Stat, Store, Summary } from "@/lib/api";
 import { ago, count, duration } from "@/lib/format";
+import { type LiveState, useLive } from "@/lib/live";
 import { useApi } from "@/lib/useApi";
 
 const RANGES = [
@@ -42,6 +43,8 @@ export default function Overview() {
   const range = RANGES.find((r) => r.key === rangeKey)!;
   const store = useApi<Store>(`/stores/${storeId}`);
   const summary = useApi<Summary>(`/stores/${storeId}/summary`, REFRESH);
+  const cameras = useApi<Camera[]>(`/stores/${storeId}/cameras`);
+  const live = useLive();
 
   // The window only moves when the range changes or the summary refreshes.
   const { from, to } = useMemo(() => {
@@ -86,6 +89,7 @@ export default function Overview() {
       </div>
 
       {summary.error && <p className="err">{summary.error}</p>}
+      <LiveStrip live={live} cameraIds={cameras.data?.map((c) => c.id) ?? []} />
       <div className="grid tiles" style={{ marginBottom: 14 }}>
         <Tile label="Visitors today" stat={s?.visitors_today} format={(v) => count(v)} note="vs. this time yesterday" />
         <Tile label="In zones now" stat={s?.occupancy_now} format={(v) => count(v, 1)} note="people in measured areas" />
@@ -103,5 +107,33 @@ export default function Overview() {
         {chart("Checkout wait", `Average wait per ${per}`, wait.data, "line", "wait", (v) => duration(v))}
       </div>
     </Shell>
+  );
+}
+
+/** Counts straight from the agent on this computer, several times a second. */
+function LiveStrip({ live, cameraIds }: { live: LiveState | null; cameraIds: string[] }) {
+  const cams = cameraIds.map((id) => live?.cameras[id]).filter((c) => c !== undefined);
+  if (!live || cams.length === 0) return null;
+  let people = 0, inZones = 0, queue = 0, entered = 0;
+  for (const c of cams) {
+    people += c.people;
+    for (const z of Object.values(c.zones ?? {})) {
+      if (z.kind === "line") entered += z.in_total;
+      else if (z.kind === "queue") queue += z.now;
+      else inZones += z.now;
+    }
+  }
+  const item = (label: string, value: number) => (
+    <div><div className="k small muted">{label}</div><div className="num" style={{ fontSize: 22, fontWeight: 650 }}>{value}</div></div>
+  );
+  return (
+    <div className="card" style={{ marginBottom: 14, display: "flex", gap: 28, alignItems: "center", flexWrap: "wrap" }}>
+      <div className="row small" style={{ fontWeight: 600 }}><span className="live-dot" />Live</div>
+      {item("In view", people)}
+      {item("In zones", inZones)}
+      {item("Queue", queue)}
+      {item("Entered since start", entered)}
+      <span className="small muted" style={{ marginLeft: "auto" }}>From the agent on this computer; charts below update each minute.</span>
+    </div>
   );
 }

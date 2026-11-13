@@ -139,4 +139,18 @@ def test_aggregator_emits_minute_buckets():
     dwell = [d for batch in batches for d in batch.dwell_samples]
     assert len(dwell) == 1 and abs(dwell[0].seconds - 59.8) < 0.01
     heat = [h for batch in batches for h in batch.heatmaps]
-    assert len(heat) == 1 and sum(map(sum, heat[0].grid)) == 302
+    # the hour-so-far is resent each minute; the last one holds everything
+    assert len({h.hour_start for h in heat}) == 1
+    assert [sum(map(sum, h.grid)) for h in heat] == [302, 302]
+
+
+def test_heatmap_starts_empty_each_hour():
+    agg = CameraAggregator(CameraConfig(id="cam", name="c"))
+    t0 = 1_700_002_800.0 - 60  # one minute before an hour boundary
+    batches = [agg.update([Track(1, 0.5, 0.5)], t0 + i) for i in range(0, 121, 10)]
+    batches.append(agg.flush(t0 + 120))
+    by_hour = {}
+    for b in batches:
+        for h in b.heatmaps:
+            by_hour[h.hour_start] = sum(map(sum, h.grid))
+    assert sorted(by_hour.values()) == [6, 7]
